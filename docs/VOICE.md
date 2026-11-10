@@ -326,7 +326,15 @@ coaching runs alongside it, so the closing words are not analyzed a second time.
 Skipping reviews the transcript only. Closing the room without deciding falls
 back to the same choice on the verdict page. A typed round shows the choice as
 its own page before the scorecard, and that page only records the take — delivery
-is never reviewed before the verdict.
+is never reviewed before the verdict. A take can also be added or retaken from
+the verdict; that re-runs the argument review only when the new closing
+transcript was not already part of the report.
+
+The browser uses two presentation calls for this flow: `/api/presentation/transcribe`
+returns the transcript and measured signals without a model call, then
+`/api/presentation/coach` receives those segments and signals as JSON and writes
+the delivery drills. The audio is uploaded once. `/api/presentation/analyze`
+remains the one-call path used by standalone delivery practice.
 
 ### Barge-in (P2)
 
@@ -361,7 +369,7 @@ audio asset and no licence to track.
 
 ## Tests
 
-The current backend suite has 413 passing tests. Voice-path coverage includes:
+The current backend suite has 417 passing tests. Voice-path coverage includes:
 
 - `tests/test_voice_recognition.py` — every fixture hallucination, word counts,
   confidence gates, stutter collapsing, filler stripping for matching only.

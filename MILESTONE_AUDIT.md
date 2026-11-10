@@ -29,7 +29,7 @@ named debate formats; those are recorded as product decisions, not defects.
 | Argument analysis engine | Done | `app/agents/analysis_graph.py` (fan-out branches, bounded schema repair) |
 | Fallacy detection workflows | Done | `fallacy_node`, quote grounding against learner text; quotes that fail grounding are disclosed as review gaps |
 | Reasoning evaluation models | Done | Rubric branch over five named criteria, judge graph |
-| Argument scoring systems | Done with deviations | `app/agents/judge.py`, weighted 30/20/20/15/15; rebuttal is scored from the learner's replies to challenges or later points (not the opening case), and a dimension with no evidence is omitted with the remaining weights renormalized and disclosed |
+| Argument scoring systems | Done with deviations | `app/agents/judge.py`, weighted 30/20/20/15/15; rebuttal is scored from the learner's replies to challenges or later points (not the opening case), and a dimension with no evidence is omitted with the remaining weights renormalized and disclosed. The verdict's weighted rank compares that overall score with the learner's own saved verdicts under RLS, not a global population; ties share a rank |
 | Debate feedback reports | Done | Verdict view, CSV export, print report |
 
 **Verdict: complete with deviations.** The analysis is rubric ratings and quote-grounded fallacies; there is no claim extraction or evidence grading. Fallacy accuracy is measured on 50 author-labelled snippets with `qwen3.5:4b`: 73.7–77.8% precision but only 35.0–45.0% recall across three runs (see `evals/fallacy_results_qwen3.5-4b.md`). The detector is conservative and misses most straw man, slippery slope and circular reasoning examples, which is the weakest measured part of the analysis.
@@ -54,9 +54,9 @@ scores directly, with the gap disclosed to the learner.
 
 | Task | Status | Evidence |
 |---|---|---|
-| Presentation analysis engine | Partial | `delivery_graph.py` (transcribe → signals → coach), `speech.py`, `delivery.py`. Pace, fillers, pauses and repeats only; no confidence, engagement, or prosody, and no slides or video |
+| Presentation analysis engine | Partial | `delivery_graph.py` (transcribe → signals → coach), plus split `/api/presentation/transcribe` and `/api/presentation/coach` calls for the verdict flow, `speech.py`, `delivery.py`. Act V records the closing take and the verdict reviews it automatically; skipping omits Delivery and rescales the rest. Pace, fillers, pauses and repeats only; no confidence, engagement, or prosody, and no slides or video |
 | Reports and visualization modules | Partial | Verdict delivery section, signal rows, drills, archive CSV, print. No native PDF or Excel export |
-| Testing and validations | Done | `ai-backend/tests/` (412 tests) covers the deterministic gates, the agent graphs and the request contracts with deterministic model fakes, so no Ollama is needed; 16 Playwright tests cover the browser paths, including a full spoken turn, and all pass in a clean run. `.github/workflows/ci.yml` defines ruff, pytest, the fallacy-set check, the typecheck, the build and Playwright; it has not yet run on a GitHub runner |
+| Testing and validations | Done | `ai-backend/tests/` (417 tests) covers the deterministic gates, the agent graphs and the request contracts with deterministic model fakes, so no Ollama is needed; 21 Playwright tests cover the browser paths, including a full spoken turn, and all pass in a clean run. `.github/workflows/ci.yml` defines ruff, pytest, the fallacy-set check, the typecheck, the build and Playwright; it has not yet run on a GitHub runner |
 | Deploy with Docker and cloud services | Partial | `ai-backend/Dockerfile` (runtime + test stages), `web/Dockerfile` + `nginx.conf`, `docker-compose.yml`, `.env.docker.example`, and hosted OpenAI-compatible routing in `app/providers.py`. **No public deployment exists.** |
 | Final documentation and presentation | Partial | `README.md`, `PROGRESS.md`, this file, and `docs/demo.webm`; documentation and a recorded walkthrough exist, but there is no slide deck |
 
@@ -91,7 +91,7 @@ graph is a tested reference path, not what the endpoint executes.
 | Judge | `agents/judge.py` | on review | deterministic weighted scoring in four branches, no model call |
 | Diagnosis | `agents/plan_graph.py` | on plan build | deterministic weak spots with evidence |
 | Coach | `agents/plan_graph.py` | on plan build | drills and milestones for those weak spots only |
-| Delivery | `agents/delivery_graph.py` | on audio | transcribe → signals → coach |
+| Delivery | `agents/delivery_graph.py` | on a closing take | transcribe → signals → coach; the verdict flow splits transcription from coaching so the closing words join one argument pass |
 
 What the system still does not have, in order of impact: tools (no agent can retrieve a past
 transcript or look up a previous plan; everything is prompt-only), a shared step budget or trace

@@ -18,7 +18,7 @@ Five-criteria argument analysis, eight fallacy types grounded in exact transcrip
 Streaming debate with game-plan briefing, a memory agent that briefs the opponent from stored digests, a verifier plus reviser on every opponent turn, Socratic follow-ups capped at 2 deep, adaptive pressure, performance dashboard with streaks and trends, and a coaching plan agent that diagnoses weak spots from the learner's own scores, drills them, and persists the plan in the learner space.
 
 **Milestone 4, presentation analytics, testing, deployment: partial — the deployment half is not done.**
-Recording and upload, timestamped transcription, pace/filler/pause signals with drills, reports and visualizations, an automated suite (412 backend tests and 16 Playwright tests, all passing in a clean run) covering the deterministic gates, agent graphs, and browser flows, a GitHub Actions workflow for ruff, pytest, the fallacy-set check, typecheck, build, and Playwright (not yet run on a GitHub runner), Dockerfiles for the API and web app, and a Compose stack for Ollama, the API, and the frontend. Hosted provider routing works. Still missing: an actual public deployment, monitoring, and native PDF/Excel exports.
+Recording and upload, timestamped transcription, pace/filler/pause signals with drills, reports and visualizations, an automated suite (417 backend tests and 21 Playwright tests, all passing in a clean run) covering the deterministic gates, agent graphs, and browser flows, a GitHub Actions workflow for ruff, pytest, the fallacy-set check, typecheck, build, and Playwright (not yet run on a GitHub runner), Dockerfiles for the API and web app, and a Compose stack for Ollama, the API, and the frontend. The closing take is recorded in Act V and reviewed automatically with the verdict; skipping it omits Delivery and rescales the remaining dimensions, and a take can be added or retaken later. Hosted provider routing works. Still missing: an actual public deployment, monitoring, and native PDF/Excel exports.
 
 ## Standing decisions
 
@@ -44,6 +44,7 @@ Recording and upload, timestamped transcription, pace/filler/pause signals with 
 - Added the automated suite with deterministic model fakes and a Docker test stage, then packaged the stack with Compose so one command starts Ollama, the API, and the web app after Supabase is configured.
 - Replaced the fixed eight-turn prompt window with a token-budgeted context: the learner's opening and the first opponent reply are pinned, short voice turns keep more history, and up to three older turns return by keyword overlap. Long-debate tests plant a claim at turn 2 and assert it reaches the prompt; the review now discloses when it scores only the latest 32 turns.
 - Moved the practice-plan refresh off the scorecard's critical path: the verdict starts as soon as the review lands. On `qwen3.5:4b`, three runs measured the complete review wait falling from 80.2 s to 31.1 s; the rubric is now streamed as soon as that branch lands, but the weighted verdict waits for the full review so a later fallacy flag cannot change the score. Tighter review caps made no measurable difference because the outputs finished below the cap.
+- Moved the closing take into Act V, where it only records or uploads; the verdict transcribes it first so its words join the one argument analysis pass while delivery coaching runs in parallel. Skipping omits Delivery and rescales the rest, a later take can be added or retaken from the verdict, and archive writes and audio retention stay off the critical path.
 
 ## What's next, in order
 
@@ -54,10 +55,11 @@ Recording and upload, timestamped transcription, pace/filler/pause signals with 
 
 ## Verification
 
-- `cd ai-backend` then `uv run pytest` passes 412 tests with no model or network.
-- `cd web` then `npx playwright test` passes 16 tests in a clean run (mocked API and Supabase, no Ollama needed).
+- `cd ai-backend` then `uv run pytest` passes 417 tests with no model or network.
+- `cd web` then `npx playwright test` passes 21 tests in a clean run (mocked API and Supabase, no Ollama needed).
 - `cd ai-backend` then `uv run python evals/measure_context.py --ollama --runs 3 --fresh` measures the 40-turn fixture on `qwen3.5:4b`. The older repeated-prompt sample reported legacy 1,913 estimated prompt tokens / 222 ms first token and token-budgeted 3,651 / 239 ms, but that was a cached-prompt run and is not a clean fresh-turn number. The new prompt kept the opening case and the claim at turn 2; the legacy prompt kept neither. Details and the outlier caveat are in `evals/context_window_measurement.md`.
 - `cd ai-backend` then `uv run python evals/measure_scorecard.py --runs 3` measured the full-review path: 80.2 s before (review + plan refresh + judge) and 31.1 s after (review + judge, plan in the background), a 49.0 s reduction. The rubric streams early, but the weighted verdict waits for the complete review so fallacy flags cannot change a score already shown. Details and caveats are in `evals/scorecard_measurement.md`.
+- The closing-take flow now avoids a second full argument analysis: transcription resolves first, its words join the one review pass, delivery coaching runs in parallel, and archive writes/audio upload stay in the background. No fresh end-to-end closing-flow benchmark has been taken, so the 31.1 s scorecard figure above remains the pre-change measurement.
 - `cd ai-backend` then `uv run python evals/evaluate_fallacies.py --check` validates 50 labelled snippets without a model.
 - `cd web` then `npx tsc -b` and `npm run build` finish with no errors.
 - `docker compose build web` and `docker compose build api` both build, and `docker compose config -q` validates.
