@@ -32,7 +32,7 @@ import {
   type ModelStatus,
   type TurnDiagnostics,
 } from "./services/debate-api";
-import { createDebateRecord, deleteDebateAnalysis, finishDebateRecord, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, type DebateRecord, type DebateRecordTurn } from "./services/debate-records";
+import { createDebateRecord, deleteDebateAnalysis, finishDebateRecord, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, type DebateRecord, type DebateRecordTurn, type VerdictRank } from "./services/debate-records";
 import { generateAndSaveLearningPlan, loadSessionDigests } from "./services/plan-records";
 import type { SessionDigest } from "./services/plan-api";
 import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics";
@@ -446,7 +446,7 @@ export default function App() {
   const [judge, setJudge] = useState<JudgeVerdict | null>(null);
   const [judgeLoading, setJudgeLoading] = useState(false);
   const [judgeError, setJudgeError] = useState("");
-  const [verdictRank, setVerdictRank] = useState<{ rank: number; total: number } | null>(null);
+  const [verdictRank, setVerdictRank] = useState<VerdictRank | null>(null);
   const [verdictRankLoading, setVerdictRankLoading] = useState(false);
   const [pendingArchiveVerdict, setPendingArchiveVerdict] = useState<{ record: DebateRecord; turns: DebateMessage[]; analysis: AnalysisReport | null; verdict: JudgeVerdict | null; delivery: PresentationResult | null } | null>(null);
   const [challenging, setChallenging] = useState(false);
@@ -534,6 +534,14 @@ export default function App() {
   const unavailableJudgeDimensions = judge
     ? SCORE_DIMENSION_ORDER.filter((key) => !judge.dimensions.some((dimension) => dimension.key === key)).map((key) => SCORE_DIMENSION_LABELS[key].toLowerCase())
     : [];
+  // The rank only compares rounds that scored the same dimensions: a round
+  // without a delivery take and without a rebuttal exchange is scored on a
+  // rescaled subset of the weights, so its number is not on the same scale.
+  const verdictRankTitle = verdictRank
+    ? verdictRank.full
+      ? "Your weighted overall score compared with every full round saved to your account. Ties share a rank."
+      : `Your weighted overall score compared with the saved rounds that scored the same ${verdictRank.scored.length} dimensions (${verdictRank.missing.join(" and ")} not scored here). Rounds with a different coverage are not comparable, so they are left out. Ties share a rank.`
+    : "Your weighted overall score compared with the saved rounds that scored the same dimensions. Ties share a rank.";
   const verdictComputing = analysisLoading || deliveryLoading || judgeLoading;
   useEffect(() => {
     if (!analysisLoading) {
@@ -2581,7 +2589,7 @@ export default function App() {
               )}
               <div className="verdict-stats">
                 <div><span>OVERALL SCORE</span>{judge ? <b>{Math.round(judge.overall * 20)}<small> / 100</small></b> : verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}</div>
-                <div title="Your weighted overall score compared with every completed verdict saved to your account. Ties share a rank."><span>WEIGHTED RANK</span>{verdictRank ? <b aria-label={`${formatOrdinal(verdictRank.rank)} out of ${verdictRank.total} among your saved verdicts`}>{formatOrdinal(verdictRank.rank)}<small> of {verdictRank.total}</small></b> : verdictRankLoading || verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}</div>
+                <div title={verdictRankTitle}><span>WEIGHTED RANK</span>{verdictRank ? <b aria-label={`${formatOrdinal(verdictRank.rank)} out of ${verdictRank.total} among the saved rounds that scored the same ${verdictRank.scored.length} dimensions`}>{formatOrdinal(verdictRank.rank)}<small> of {verdictRank.total}</small></b> : verdictRankLoading || verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}{verdictRank && !verdictRank.full && <small className="verdict-rank-scope">{verdictRank.scored.length} of 5 dimensions</small>}</div>
                 <div><span>DEBATE TIME</span><b>{formatTime(Math.min(elapsed, duration * 60))}</b></div>
               </div>
               {verdictComputing && (
@@ -2684,6 +2692,12 @@ export default function App() {
                         <p>{unavailableJudgeDimensions.length > 0
                           ? `Argument quality blends clarity, relevance, and persuasion. ${unavailableJudgeDimensions.join(" and ")} ${unavailableJudgeDimensions.length === 1 ? "is" : "are"} not scored yet; weights are rescaled to 100%.`
                           : "Argument quality blends clarity, relevance, and persuasion. Includes your closing take."}</p>
+                        <p className="score-coverage">
+                          Scored on {judge.dimensions.length} of {SCORE_DIMENSION_ORDER.length} dimensions{unavailableJudgeDimensions.length > 0 ? ` (${unavailableJudgeDimensions.join(" and ")} not scored)` : ""}.{" "}
+                          {unavailableJudgeDimensions.length > 0
+                            ? `This number is only comparable with rounds that scored the same ${judge.dimensions.length} dimensions, so it is ranked inside that group.`
+                            : "This number is comparable with every full round in your archive."}
+                        </p>
                       </div>
                       <div className="score-bars">
                         {SCORE_DIMENSION_ORDER.map((key) => {

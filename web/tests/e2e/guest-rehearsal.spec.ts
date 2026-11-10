@@ -655,6 +655,92 @@ test("Act V records a closing take and reviews it with the verdict automatically
   expect(judgedDelivery).toContain("Phones away");
 });
 
+test("the weighted rank only compares rounds that scored the same dimensions", async ({ page }) => {
+  const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const report = {
+    ratings: {
+      clarity: { score: 4, note: "Clear claim." },
+      relevance: { score: 4, note: "On the motion." },
+      evidence_strength: { score: 4, note: "One named study." },
+      logical_consistency: { score: 3, note: "One link asserted." },
+      persuasiveness: { score: 4, note: "Direct appeal." },
+    },
+    fallacies: [],
+    strengths: ["Clear structure."],
+    next_steps: ["Name the study."],
+    counterarguments: [],
+    gaps: [],
+  };
+  // One learner turn and no closing take, so the verdict covers three of the
+  // five dimensions and the weights are rescaled to 100%.
+  const partialVerdict = {
+    overall: 3.7,
+    dimensions: [
+      { key: "argument", weight_pct: 43, score: 4, note: "Clear case.", citations: [] },
+      { key: "evidence", weight_pct: 29, score: 4, note: "One named study.", citations: [] },
+      { key: "logical", weight_pct: 28, score: 3, note: "One link asserted.", citations: [] },
+    ],
+    gaps: ["rebuttal and communication not scored — the remaining weights were renormalized to 100%."],
+  };
+  const fullVerdict = {
+    overall: 4.2,
+    dimensions: [
+      { key: "argument", weight_pct: 30, score: 4.2, note: "Full round.", citations: [] },
+      { key: "evidence", weight_pct: 20, score: 4.2, note: "Full round.", citations: [] },
+      { key: "logical", weight_pct: 20, score: 4.2, note: "Full round.", citations: [] },
+      { key: "rebuttal", weight_pct: 15, score: 4.2, note: "Full round.", citations: [] },
+      { key: "communication", weight_pct: 15, score: 4.2, note: "Full round.", citations: [] },
+    ],
+    gaps: [],
+  };
+
+  await mockDebateApi(page);
+  await page.route(/\/api\/debate\/analyze\/stream$/, (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+      body: `event: review\ndata: ${JSON.stringify(report)}\n\ndata: [DONE]\n\n`,
+    }),
+  );
+  await page.route(/\/api\/debate\/judge$/, (route) => route.fulfill({ json: partialVerdict }));
+
+  await startRehearsal(page);
+  await page.route("**/rest/v1/debate_analyses*", (route) => {
+    const request = route.request();
+    const select = new URL(request.url()).searchParams.get("select") ?? "";
+    if (request.method() === "GET") {
+      // The rank query reads every saved verdict; the analysis query reads one.
+      if (select.includes("verdict")) {
+        return route.fulfill({
+          json: [
+            { session_id: sessionId, verdict: partialVerdict },
+            { session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", verdict: fullVerdict },
+          ],
+        });
+      }
+      return route.fulfill({ json: null });
+    }
+    if (request.method() === "PATCH") return route.fulfill({ json: { session_id: sessionId } });
+    return route.fulfill({ status: 201, json: { session_id: sessionId } });
+  });
+
+  await submitCase(page, "A four-day week is better because rested workers produce better work.");
+  await page.getByRole("button", { name: "Finish & review" }).click();
+  await page.getByRole("button", { name: /Tap again to finish/ }).click();
+  await expect(page.getByRole("heading", { name: /closes the round/i })).toBeVisible();
+  await page.getByRole("button", { name: "Skip the take" }).click();
+  await page.getByRole("button", { name: /Skip — see my scores/ }).click();
+  await expect(page.getByRole("heading", { name: /is in the book/i })).toBeVisible();
+
+  // The full round scored higher, but it is not on the same scale: it scored
+  // five dimensions while this round scored three. The rank must compare like
+  // with like, so this round is first among the three-dimension rounds.
+  await expect(page.locator(".verdict-stats")).toContainText("1st of 1");
+  await expect(page.locator(".verdict-stats")).toContainText("3 of 5 dimensions");
+  await expect(page.locator(".score-coverage")).toContainText("Scored on 3 of 5 dimensions");
+  await expect(page.locator(".score-coverage")).toContainText("only comparable with rounds that scored the same 3 dimensions");
+});
+
 test("a voice closing take is handed from the room to the verdict review", async ({ page }) => {
   const transcript = "Phones away help students focus on the lesson.";
   let transcribeCalls = 0;

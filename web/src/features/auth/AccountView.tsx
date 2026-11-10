@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bot, Check, ChevronDown, ChevronUp, Cpu, Download, History, LoaderCircle, MessageSquareText, Printer, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { EmptyCueArt } from "../../components/CueArt";
 import { MarkdownText } from "../../components/Markdown";
-import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateRecord, loadDebateVerdict, type DebateRecord, type DebateRecordTurn } from "../../services/debate-records";
+import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
 import { loadAppCapabilities, type AnalysisReport, type JudgeVerdict } from "../../services/debate-api";
 import { listPresentationFeedbacks, loadPresentationFeedbackForSession, type PresentationFeedback } from "../../services/presentation-records";
 import type { PresentationResult } from "../../services/presentation-api";
@@ -43,6 +43,8 @@ type PracticeProgress = {
   completed: number;
   streakDays: number;
   avgOverall: number | null;
+  /** What the average covers, so a mixed archive is never shown as one number. */
+  avgOverallScope: string | null;
   avgDims: { key: string; score: number }[];
   fillerFirst: number | null;
   fillerLast: number | null;
@@ -51,7 +53,7 @@ type PracticeProgress = {
   reviewTrend: ReviewPoint[];
 };
 
-const PROGRESS_CACHE_PREFIX = "verdict.practice-analysis.v1";
+const PROGRESS_CACHE_PREFIX = "verdict.practice-analysis.v2";
 
 function progressCacheKey(userId: string) {
   return `${PROGRESS_CACHE_PREFIX}:${userId}`;
@@ -522,7 +524,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   async function loadProgress() {
     if (!user) {
       setProgressOwnerId(null);
-      setProgress({ sessions: 0, completed: 0, streakDays: 0, avgOverall: null, avgDims: [], fillerFirst: null, fillerLast: null, deliveries: 0, weeks: [], reviewTrend: [] });
+      setProgress({ sessions: 0, completed: 0, streakDays: 0, avgOverall: null, avgOverallScope: null, avgDims: [], fillerFirst: null, fillerLast: null, deliveries: 0, weeks: [], reviewTrend: [] });
       setProgressLoading(false);
       return;
     }
@@ -569,6 +571,27 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           dimSums[dim.key].count += 1;
         }
       }
+      // The average must use the numbers the scorecard shows, and only compare
+      // rounds that scored the same dimensions. A round with no delivery take
+      // and no rebuttal exchange is scored on a rescaled subset of the weights,
+      // so its number is not on the same scale as a full round.
+      const verdictScores = await loadDebateVerdictScores().catch(() => [] as VerdictScore[]);
+      const bySession = new Map(verdictScores.map((score) => [score.sessionId, score]));
+      const scoredRounds = withAnalysis
+        .map(({ session }) => bySession.get(session.id))
+        .filter((score): score is VerdictScore => Boolean(score));
+      let avgOverall: number | null = null;
+      let avgOverallScope: string | null = null;
+      const newest = scoredRounds[0];
+      if (newest) {
+        const group = scoredRounds.filter((score) => score.scored.join("|") === newest.scored.join("|"));
+        avgOverall = oneDecimal(group.reduce((sum, score) => sum + score.overall, 0) / group.length);
+        avgOverallScope = `${newest.scored.length} dimensions · ${group.length} ${group.length === 1 ? "round" : "rounds"}`;
+      } else if (overalls.length > 0) {
+        // No verdict was saved yet, so only the argument-only reading exists.
+        avgOverall = oneDecimal(overalls.reduce((sum, value) => sum + value, 0) / overalls.length);
+        avgOverallScope = `argument only · ${overalls.length} ${overalls.length === 1 ? "round" : "rounds"}`;
+      }
       let fillers: { first: number | null; last: number | null; deliveries: number } = { first: null, last: null, deliveries: 0 };
       try {
         const feedbacks = await listPresentationFeedbacks(20);
@@ -599,7 +622,8 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         sessions: sessions.length,
         completed: sessions.filter((s) => s.status === "completed").length,
         streakDays: currentStreak(days),
-        avgOverall: overalls.length > 0 ? Math.round(overalls.reduce((a, b) => a + b, 0) / overalls.length * 10) / 10 : null,
+        avgOverall: avgOverall,
+        avgOverallScope: avgOverallScope,
         avgDims: Object.entries(dimSums).map(([key, v]) => ({ key, score: Math.round(v.total / v.count * 10) / 10 })),
         fillerFirst: fillers.first,
         fillerLast: fillers.last,
@@ -913,7 +937,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               <div><span>SESSIONS</span><b>{progress.sessions}</b></div>
               <div><span>COMPLETED</span><b>{progress.completed}</b></div>
               <div><span>DAY STREAK</span><b>{progress.streakDays}</b></div>
-              <div><span>AVG OVERALL</span><b>{progress.avgOverall === null ? "–" : `${progress.avgOverall} / 5`}</b></div>
+              <div><span>AVG OVERALL</span><b>{progress.avgOverall === null ? "–" : `${progress.avgOverall} / 5`}</b><small>{progress.avgOverallScope ?? "No scored rounds yet"}</small></div>
               <div><span>DELIVERY TAKES</span><b>{progress.deliveries}</b></div>
               <div><span>FILLERS / 100W</span><b>{progress.fillerFirst === null ? "–" : `${progress.fillerFirst} → ${progress.fillerLast}`}</b></div>
             </div>

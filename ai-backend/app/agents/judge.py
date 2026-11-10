@@ -142,15 +142,27 @@ def argument_node(state: JudgeState) -> JudgeState:
     ratings = _ratings(state)
     parts = [(k, *_score(ratings, k)) for k in ("clarity", "relevance", "persuasiveness")]
     score = round(sum(p[1] for p in parts) / len(parts), 1)
-    weakest = min(parts, key=lambda p: p[1])
+    top = max(p[1] for p in parts)
+    bottom = min(p[1] for p in parts)
+    strongest = next(p for p in parts if p[1] == top)
+    if top == bottom:
+        # Every criterion read the same, so naming one as both the strongest and
+        # the thing to work on would tell the learner nothing.
+        note = (
+            f"All three read {top}/5. "
+            f"{strongest[2] or 'Tighten the wording to lift any one of them.'}"
+        )
+    else:
+        weakest = next(p for p in parts if p[1] == bottom and p[0] != strongest[0])
+        note = (
+            f"Strongest: {strongest[0]}. "
+            f"Work on: {weakest[0]} — {weakest[2] or 'tighten the wording.'}"
+        )
     return {"dimensions": [{
         "key": "argument",
         "weight_pct": WEIGHTS["argument"],
         "score": score,
-        "note": (
-            f"Strongest: {max(parts, key=lambda p: p[1])[0]}. "
-            f"Work on: {weakest[0]} — {weakest[2] or 'tighten the wording.'}"
-        ),
+        "note": note,
         "citations": [],
     }]}
 

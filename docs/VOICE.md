@@ -336,6 +336,12 @@ returns the transcript and measured signals without a model call, then
 the delivery drills. The audio is uploaded once. `/api/presentation/analyze`
 remains the one-call path used by standalone delivery practice.
 
+Skipping a take does not produce a smaller score on the same scale: the
+remaining weights are renormalized to 100%, so a round with no delivery and no
+rebuttal exchange is scored on three of the five dimensions. The scorecard says
+so, and the weighted rank compares only rounds that scored the same dimensions,
+so a partial rehearsal is never placed above a full one.
+
 ### Barge-in (P2)
 
 The learner can interrupt while the opponent speaks. Interrupting stops every
@@ -369,7 +375,7 @@ audio asset and no licence to track.
 
 ## Tests
 
-The current backend suite has 417 passing tests. Voice-path coverage includes:
+The current backend suite has 419 passing tests. Voice-path coverage includes:
 
 - `tests/test_voice_recognition.py` — every fixture hallucination, word counts,
   confidence gates, stutter collapsing, filler stripping for matching only.

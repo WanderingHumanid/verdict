@@ -174,22 +174,76 @@ export async function loadDebateVerdict(sessionId: string) {
   return (data?.verdict as JudgeVerdict | undefined) ?? null;
 }
 
-export async function loadDebateVerdictRank(sessionId: string): Promise<{ rank: number; total: number } | null> {
+export type VerdictScore = {
+  sessionId: string;
+  overall: number;
+  /** The dimensions this verdict scored, sorted. */
+  scored: string[];
+};
+
+export type VerdictRank = {
+  rank: number;
+  total: number;
+  scored: string[];
+  missing: string[];
+  full: boolean;
+};
+
+/** The five weighted dimensions, in the order the scorecard lists them. */
+export const SCORE_DIMENSION_KEYS = [
+  "argument",
+  "evidence",
+  "logical",
+  "rebuttal",
+  "communication",
+] as const;
+
+export function verdictMissingDimensions(scored: string[]) {
+  return SCORE_DIMENSION_KEYS.filter((key) => !scored.includes(key));
+}
+
+function sameCoverage(left: string[], right: string[]) {
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/** Every verdict saved to the signed-in learner's archive, with its coverage. */
+export async function loadDebateVerdictScores(): Promise<VerdictScore[]> {
   // Row-level security on debate_analyses limits this to sessions owned by the
-  // signed-in learner, so it is a personal archive rank, not a global one.
+  // signed-in learner, so it is a personal archive, not a global one.
   const { data, error } = await requireClient()
     .from("debate_analyses")
     .select("session_id, verdict")
     .not("verdict", "is", null);
   if (error) throw error;
-  const scored = (data ?? []).flatMap((row) => {
+  return (data ?? []).flatMap((row) => {
     const verdict = row.verdict as JudgeVerdict | null;
-    return verdict && Number.isFinite(verdict.overall) ? [{ sessionId: row.session_id as string, score: verdict.overall }] : [];
+    if (!verdict || !Number.isFinite(verdict.overall)) return [];
+    return [{
+      sessionId: row.session_id as string,
+      overall: verdict.overall,
+      scored: (verdict.dimensions ?? []).map((dimension) => dimension.key).sort(),
+    }];
   });
-  const current = scored.find((row) => row.sessionId === sessionId);
+}
+
+/**
+ * Rank this verdict against rounds that scored the same dimensions.
+ *
+ * A round with no delivery take and no rebuttal exchange is scored on three of
+ * the five weights, rescaled to 100%. That number lives on a different scale
+ * from a full round, so ranking the two together would let a partial
+ * rehearsal take a "best score" it did not earn.
+ */
+export async function loadDebateVerdictRank(sessionId: string): Promise<VerdictRank | null> {
+  const scores = await loadDebateVerdictScores();
+  const current = scores.find((row) => row.sessionId === sessionId);
   if (!current) return null;
+  const comparable = scores.filter((row) => sameCoverage(row.scored, current.scored));
   return {
-    rank: 1 + scored.filter((row) => row.score > current.score).length,
-    total: scored.length,
+    rank: 1 + comparable.filter((row) => row.overall > current.overall).length,
+    total: comparable.length,
+    scored: current.scored,
+    missing: verdictMissingDimensions(current.scored),
+    full: current.scored.length === SCORE_DIMENSION_KEYS.length,
   };
 }

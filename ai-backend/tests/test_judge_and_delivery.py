@@ -81,6 +81,29 @@ def test_weights_sum_to_a_hundred():
     assert sum(WEIGHTS.values()) == 100
 
 
+def test_the_argument_note_names_two_different_criteria():
+    report = _report()
+    report["ratings"]["clarity"] = {"score": 4, "note": "clear"}
+    report["ratings"]["relevance"] = {"score": 4, "note": "mostly on point"}
+    report["ratings"]["persuasiveness"] = {"score": 2, "note": "flat start"}
+    verdict, _gaps = _run(report, DELIVERY, _turns(DIRECT_REBUTTAL))
+    note = _dim(verdict, "argument")["note"]
+    strongest = note.split(".")[0]
+    weakest = note.split("Work on: ")[1].split(" —")[0]
+    assert strongest != f"Work on: {weakest}"
+
+
+def test_an_even_argument_score_is_not_reported_as_a_contradiction():
+    report = _report()
+    for key in ("clarity", "relevance", "persuasiveness"):
+        report["ratings"][key] = {"score": 3, "note": "even"}
+    verdict, _gaps = _run(report, DELIVERY, _turns(DIRECT_REBUTTAL))
+    note = _dim(verdict, "argument")["note"]
+    assert note.startswith("All three read 3/5")
+    assert "Strongest" not in note
+    assert "Work on" not in note
+
+
 def test_verdict_is_the_weighted_mean_of_the_dimensions():
     verdict, gaps = _run(_report(), DELIVERY, _turns(DIRECT_REBUTTAL))
     assert verdict is not None
