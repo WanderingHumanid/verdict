@@ -50,6 +50,19 @@ DIRECT_REBUTTAL = (
     "and publishes the accounts for residents."
 )
 DEFLECTING_REBUTTAL = "Cities simply need more parks and better buses for everyone."
+OPENING_POINT = "Libraries are funded by the city."
+AFFORD_POINT = "Who can afford a levy on loans?"
+PROGRESSIVE_POINT = "Then explain why the levy is progressive."
+PROGRESSIVE_REPLY = (
+    "Progressive, yes, because every household borrows the same amount from the library, "
+    "so no household is priced out of reading."
+)
+FAIR_LOANS_REPLY = (
+    "A levy on loans is progressive when every household borrows the same amount from the library."
+)
+LONG_DODGE = (
+    "That is a good question and there are many interesting angles worth discussing in depth."
+)
 
 
 def _turns(rebuttal: str) -> list[dict]:
@@ -215,6 +228,84 @@ def test_a_later_reply_is_scored_against_the_point_it_answers():
     rebuttal = _dim(verdict, "rebuttal")
     assert rebuttal["score"] == 5.0
     assert "1 of 1" in rebuttal["note"]
+
+
+def test_every_reply_after_the_opening_is_counted_not_only_the_challenge():
+    """Each reply answers a point, so a normal point counts as much as a challenge."""
+    turns = [
+        {"speaker": "opponent", "content": OPENING_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": LEARNER_CASE},
+        {"speaker": "opponent", "content": AFFORD_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": FAIR_LOANS_REPLY},
+        {"speaker": "opponent", "content": CHALLENGE, "kind": "challenge"},
+        {"speaker": "learner", "content": DIRECT_REBUTTAL},
+    ]
+    verdict, _gaps = _run(_report(), {}, turns)
+    note = _dim(verdict, "rebuttal")["note"]
+    assert "2 of 2" in note
+    assert "each developed into an answer" in note
+
+
+def test_a_reply_that_reuses_one_distinctive_term_takes_the_point_up():
+    """A paraphrase that reuses the opponent's own term is an uptake, not a dodge."""
+    turns = [
+        {"speaker": "opponent", "content": OPENING_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": LEARNER_CASE},
+        {"speaker": "opponent", "content": PROGRESSIVE_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": PROGRESSIVE_REPLY},
+    ]
+    verdict, _gaps = _run(_report(), {}, turns)
+    rebuttal = _dim(verdict, "rebuttal")
+    # One reused term only: the old two-word rule would have scored this 2.5.
+    assert rebuttal["score"] == 5.0
+    assert "1 of 1" in rebuttal["note"]
+
+
+def test_a_long_dodge_is_not_a_developed_answer():
+    """Length alone is not development: the reply has to take the point up."""
+    turns = [
+        {"speaker": "opponent", "content": "Open: defend your funding model.", "kind": "standard"},
+        {"speaker": "learner", "content": LEARNER_CASE},
+        {"speaker": "opponent", "content": CHALLENGE, "kind": "challenge"},
+        {"speaker": "learner", "content": LONG_DODGE},
+    ]
+    verdict, _gaps = _run(_report(), {}, turns)
+    rebuttal = _dim(verdict, "rebuttal")
+    assert rebuttal["score"] < 2.0
+    assert "none developed into an answer" in rebuttal["note"]
+
+
+def test_the_rebuttal_note_reports_the_measured_rates():
+    turns = [
+        {"speaker": "opponent", "content": OPENING_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": LEARNER_CASE},
+        {"speaker": "opponent", "content": AFFORD_POINT, "kind": "standard"},
+        {"speaker": "learner", "content": FAIR_LOANS_REPLY},
+        {"speaker": "opponent", "content": CHALLENGE, "kind": "challenge"},
+        {"speaker": "learner", "content": "Parks."},
+    ]
+    verdict, _gaps = _run(_report(), {}, turns)
+    note = _dim(verdict, "rebuttal")["note"]
+    assert "1 of 2" in note
+    assert "1 developed into an answer" in note
+    assert "each developed into an answer" not in note
+
+
+def test_a_missing_rating_is_not_scored_as_a_neutral_three():
+    report = _report()
+    del report["ratings"]["evidence_strength"]
+    verdict, gaps = _run(report, DELIVERY, _turns(DIRECT_REBUTTAL))
+    assert "evidence" not in {d["key"] for d in verdict["dimensions"]}
+    assert any("evidence" in gap for gap in gaps)
+    assert all(d["score"] != 3.0 for d in verdict["dimensions"] if d["key"] == "logical")
+
+
+def test_too_few_scored_dimensions_produce_no_verdict():
+    report = _report()
+    report["ratings"] = {"clarity": {"score": 4, "note": "clear"}}
+    verdict, gaps = _run(report, {}, [])
+    assert verdict is None
+    assert gaps
 
 
 def test_delivery_signals_count_words_pauses_and_fillers():

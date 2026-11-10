@@ -375,7 +375,7 @@ audio asset and no licence to track.
 
 ## Tests
 
-The current backend suite has 419 passing tests. Voice-path coverage includes:
+The current backend suite has 425 passing tests. Voice-path coverage includes:
 
 - `tests/test_voice_recognition.py` — every fixture hallucination, word counts,
   confidence gates, stutter collapsing, filler stripping for matching only.

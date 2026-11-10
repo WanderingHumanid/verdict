@@ -1452,7 +1452,18 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             </div>
             {selected.analysis && <section className="archive-analysis">
               <span>CASE REVIEW</span>
-              {selected.verdict && <p className="archive-verdict-score"><b>WEIGHTED VERDICT</b><strong>{selected.verdict.overall.toFixed(1)} / 5</strong></p>}
+              {selected.verdict && (
+                <p className="archive-verdict-score">
+                  <b>WEIGHTED VERDICT</b>
+                  <strong>{selected.verdict.overall.toFixed(1)} / 5</strong>
+                  <small>
+                    {selected.verdict.dimensions.length} of 5 dimensions scored
+                    {selected.verdict.dimensions.length < 5
+                      ? " — not comparable with full rounds"
+                      : ""}
+                  </small>
+                </p>
+              )}
               {(selected.analysis.gaps ?? []).length > 0 && (
                 <p className="archive-partial">Partial review: {(selected.analysis.gaps ?? []).join(" ")}</p>
               )}

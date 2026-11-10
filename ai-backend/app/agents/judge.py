@@ -1,5 +1,6 @@
 import logging
 import re
+from collections import Counter
 
 from langgraph.graph import END, StateGraph
 
@@ -27,9 +28,20 @@ def _ratings(state: JudgeState) -> dict:
     return (state.get("report") or {}).get("ratings", {})
 
 
-def _score(ratings: dict, key: str) -> tuple[int, str]:
-    entry = ratings.get(key, {})
-    return int(entry.get("score", 3)), str(entry.get("note", ""))
+def _score(ratings: dict, key: str) -> tuple[int, str] | None:
+    """Read one rubric rating, or None when the review did not produce it.
+
+    A missing rating is never replaced with a neutral 3: that would invent a
+    score the model never gave. A dimension without a rating is left out of the
+    verdict and disclosed as a gap instead.
+    """
+    entry = ratings.get(key)
+    if not isinstance(entry, dict):
+        return None
+    score = entry.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    return int(round(score)), str(entry.get("note", ""))
 
 
 def _content_words(text: str) -> set[str]:
@@ -66,37 +78,59 @@ def _exchanges(turns: list[dict]) -> list[tuple[dict, dict, int]]:
     return pairs
 
 
+def _opponent_frequency(turns: list[dict]) -> Counter:
+    """How many of the opponent's turns use each content word.
+
+    A term the opponent used in only one of their own turns is distinctive to
+    that point, so the learner reusing it shows they answered that point, even
+    when the reply paraphrases it instead of repeating two of their words.
+    """
+    frequency: Counter = Counter()
+    for turn in turns:
+        if turn.get("speaker") == "opponent":
+            frequency.update(_content_words(turn.get("content", "")))
+    return frequency
+
+
 def _rebuttal_reading(turns: list[dict], fallacies: list[dict]) -> dict | None:
     """Deterministic read of how the learner answered the opponent.
 
-    Rebuttal quality is judged from what the learner actually said back: whether
-    each reply takes up the opponent's own terms, whether it is developed enough
-    to be an answer, and whether the reply itself contains a flagged fallacy.
-    Nothing here depends on the AI-written counterpoints.
+    Rebuttal quality is judged from what the learner actually said back:
+    whether each reply takes up the opponent's own terms, whether it is
+    developed enough to be an answer, and whether the reply itself contains a
+    flagged fallacy. Nothing here depends on the AI-written counterpoints.
+
+    Every reply after the learner's opening case counts, because each one
+    answers a point the opponent made. The opening case is a case, not a
+    rebuttal, and a reply to a challenge is one of these replies.
     """
-    pairs = _exchanges(turns)
-    # A challenge reply is always a rebuttal. Without one, only turns after the
-    # learner's opening case count: an opening is a case, not a rebuttal.
-    challenges = [pair for pair in pairs if pair[0].get("kind") == "challenge"]
-    pairs = challenges or [pair for pair in pairs if pair[2] > 1]
+    pairs = [pair for pair in _exchanges(turns) if pair[2] > 1]
     if not pairs:
         return None
+    frequency = _opponent_frequency(turns)
     answered = 0
     developed = 0
     contaminated = 0
-    citations: list[str] = []
     questions = 0
+    direct_citations: list[str] = []
+    deflected_citations: list[str] = []
     for prompt, reply, _turn_number in pairs:
         prompt_words = _content_words(prompt.get("content", ""))
         reply_text = reply.get("content", "")
         reply_words = _content_words(reply_text)
         shared = prompt_words & reply_words
-        direct = len(shared) >= 2
+        # Reusing two of the opponent's terms is a clear uptake. Reusing one
+        # term the opponent used in only one of their turns is the same signal
+        # for a reply that paraphrases the point instead of repeating two words.
+        distinctive = any(frequency[word] == 1 for word in shared)
+        direct = len(shared) >= 2 or distinctive
         if prompt.get("kind") == "challenge":
             questions += 1
         if direct:
             answered += 1
-        if len(reply_text.split()) >= 15:
+        # A developed answer both takes the point up and says enough to answer
+        # it. Length on its own is not development.
+        if direct and len(reply_text.split()) >= 15:
             developed += 1
         lowered = reply_text.lower()
         quoted = [
@@ -106,27 +140,48 @@ def _rebuttal_reading(turns: list[dict], fallacies: list[dict]) -> dict | None:
         ]
         if quoted:
             contaminated += 1
-        if direct and len(citations) < 2:
-            citations.append(f"{_clip(reply_text)} — takes up the opponent's own terms")
-        elif not direct and len(citations) < 2 and prompt.get("kind") == "challenge":
-            citations.append(f"{_clip(reply_text)} — moves away from the follow-up")
+        if direct:
+            direct_citations.append(f"{_clip(reply_text)} — takes up the opponent's own terms")
+        elif prompt.get("kind") == "challenge":
+            deflected_citations.append(f"{_clip(reply_text)} — moves away from the follow-up")
+    citations = (direct_citations + deflected_citations)[:2]
     total = len(pairs)
     answer_rate = answered / total
-    development = developed / total
-    contamination = contaminated / total
-    score = round(min(5.0, 1 + 2.5 * answer_rate + development + 0.5 * (1 - contamination)), 1)
-    subject = "follow-ups" if questions else "opponent points"
-    met = answered
+    development_rate = developed / total
+    contamination_rate = contaminated / total
+    score = round(
+        min(5.0, 1 + 2.5 * answer_rate + development_rate + 0.5 * (1 - contamination_rate)),
+        1,
+    )
+    if questions == total:
+        subject = "follow-up" if total == 1 else "follow-ups"
+    else:
+        subject = "opponent point" if total == 1 else "opponent points"
+    if developed == total:
+        developed_text = "each developed into an answer"
+    elif developed:
+        developed_text = f"{developed} developed into an answer"
+    else:
+        developed_text = "none developed into an answer"
+    clean_text = (
+        "no flagged fallacy repeated"
+        if not contaminated
+        else f"{contaminated} repeated a flagged fallacy"
+    )
+    measured = f"{answered} of {total} {subject} answered on their own terms"
     if score >= 4:
-        note = f"You met {met} of {total} {subject} head-on with a developed answer."
+        note = (
+            f"{measured} — {developed_text}, {clean_text}. "
+            "Push the weakest of them with a cited example."
+        )
     elif score >= 2.5:
         note = (
-            f"You answered {met} of {total} {subject} directly. Quote the question, "
-            "then answer it in one sentence before adding a new claim."
+            f"{measured} — {developed_text}, {clean_text}. "
+            "Restate the objection, then answer it before adding a new claim."
         )
     else:
         note = (
-            f"Only {met} of {total} {subject} were answered on their own terms. "
+            f"{measured} — {developed_text}, {clean_text}. "
             "Restate the objection, then reply to it before making a new point."
         )
     return {
@@ -134,13 +189,21 @@ def _rebuttal_reading(turns: list[dict], fallacies: list[dict]) -> dict | None:
         "note": note,
         "citations": citations,
         "answered": answered,
+        "developed": developed,
         "total": total,
     }
 
 
 def argument_node(state: JudgeState) -> JudgeState:
     ratings = _ratings(state)
-    parts = [(k, *_score(ratings, k)) for k in ("clarity", "relevance", "persuasiveness")]
+    parts: list[tuple[str, int, str]] = []
+    for key in ("clarity", "relevance", "persuasiveness"):
+        scored = _score(ratings, key)
+        if scored is None:
+            # The review did not rate this criterion. Leaving the dimension out
+            # is honest; a made-up 3 would not be.
+            return {}
+        parts.append((key, scored[0], scored[1]))
     score = round(sum(p[1] for p in parts) / len(parts), 1)
     top = max(p[1] for p in parts)
     bottom = min(p[1] for p in parts)
@@ -169,29 +232,31 @@ def argument_node(state: JudgeState) -> JudgeState:
 
 def evidence_logic_node(state: JudgeState) -> JudgeState:
     ratings = _ratings(state)
-    evidence, evidence_note = _score(ratings, "evidence_strength")
-    logic, logic_note = _score(ratings, "logical_consistency")
+    evidence = _score(ratings, "evidence_strength")
+    logic = _score(ratings, "logical_consistency")
     fallacies = (state.get("report") or {}).get("fallacies", [])
     cites = [
         f"\u201c{f.get('quote', '')}\u201d flagged as {f.get('label', 'a fallacy')}"
         for f in fallacies[:2]
     ]
-    return {"dimensions": [
-        {
+    dims: list[dict] = []
+    if evidence is not None:
+        dims.append({
             "key": "evidence",
             "weight_pct": WEIGHTS["evidence"],
-            "score": float(evidence),
-            "note": evidence_note or "Cite one source per claim.",
+            "score": float(evidence[0]),
+            "note": evidence[1] or "Cite one source per claim.",
             "citations": [],
-        },
-        {
+        })
+    if logic is not None:
+        dims.append({
             "key": "logical",
             "weight_pct": WEIGHTS["logical"],
-            "score": float(logic),
-            "note": logic_note or "Check each claim against its evidence.",
+            "score": float(logic[0]),
+            "note": logic[1] or "Check each claim against its evidence.",
             "citations": cites,
-        },
-    ]}
+        })
+    return {"dimensions": dims}
 
 
 def rebuttal_comm_node(state: JudgeState) -> JudgeState:
@@ -213,7 +278,9 @@ def rebuttal_comm_node(state: JudgeState) -> JudgeState:
             "key": "communication",
             "weight_pct": WEIGHTS["communication"],
             "score": float(comm),
-            "note": "Delivery reviewed from your closing take.",
+            "note": (
+                "Delivery estimate from your closing take: its pace, filler, and pause signals."
+            ),
             "citations": [
                 f"{d.get('pattern', '?')} at {d.get('start', 0):.0f}s: {d.get('what_happened', '')}"
                 for d in (delivery.get("report") or {}).get("drills", [])[:2]
@@ -250,8 +317,13 @@ def _clip_note(note: str, limit: int = 280) -> str:
 def merge_node(state: JudgeState) -> JudgeState:
     dims = sorted(state.get("dimensions", []), key=lambda d: list(WEIGHTS).index(d["key"]))
     gaps = list(state.get("gaps", []))
-    if not dims:
-        return {"verdict": None, "gaps": gaps or ["no scored dimensions"]}
+    # A verdict needs three scored dimensions to mean anything. Fewer than that
+    # is reported as a failure rather than dressed up as a score.
+    if len(dims) < 3:
+        return {
+            "verdict": None,
+            "gaps": gaps or ["not enough scored dimensions for a verdict"],
+        }
     for d in dims:
         # Rating notes arrive verbatim from the analysis model and can exceed
         # the display cap, so clip before schema validation.
