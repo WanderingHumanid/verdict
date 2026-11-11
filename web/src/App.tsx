@@ -32,7 +32,7 @@ import {
   type ModelStatus,
   type TurnDiagnostics,
 } from "./services/debate-api";
-import { createDebateRecord, deleteDebateAnalysis, finishDebateRecord, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, type DebateRecord, type DebateRecordTurn, type VerdictRank } from "./services/debate-records";
+import { createDebateRecord, finishDebateRecord, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, supersedeDebateAnalysis, type DebateRecord, type DebateRecordTurn, type VerdictRank } from "./services/debate-records";
 import { generateAndSaveLearningPlan, loadSessionDigests } from "./services/plan-records";
 import type { SessionDigest } from "./services/plan-api";
 import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics";
@@ -49,6 +49,9 @@ import { MarkdownText } from "./components/Markdown";
 import type { PresentationResult } from "./services/presentation-api";
 import { reviewDeliveryTake, type DeliveryTake } from "./services/presentation-records";
 import { stripControlMarkers } from "./utils/text";
+import { useCalmMessageMotion, useCalmMotion } from "./utils/motion";
+import { useCommittedAnnouncement } from "./utils/announcement";
+import { formatOrdinal } from "./utils/practice";
 import { PracticeHeader, PracticeHome, PublicWelcome } from "./features/home/PracticeHome";
 import "./features/voice/voice.css";
 
@@ -90,23 +93,10 @@ class VoiceRoomBoundary extends Component<{ onClose: () => void; children: React
 
 type View = "landing" | "setup" | "arena" | "verdict" | "auth" | "account" | "settings" | "present" | "onboarding" | "home";
 
-const pageMotion = {
-  initial: { opacity: 0, y: 12 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -8 },
-  transition: { duration: 0.32 },
-};
-
 function formatTime(seconds: number) {
   const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
   const remainder = (seconds % 60).toString().padStart(2, "0");
   return `${minutes}:${remainder}`;
-}
-
-function formatOrdinal(value: number) {
-  const tail = value % 100;
-  const suffix = tail >= 11 && tail <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[value % 10] ?? "th";
-  return `${value}${suffix}`;
 }
 
 function diagnosticsLabel(diagnostics: TurnDiagnostics) {
@@ -283,6 +273,44 @@ function loadRecentMotions(): string[] {
   }
 }
 
+/** The room terms the learner used last, so the setup opens where they left off. */
+export type LastRoom = {
+  position: "for" | "against";
+  persona: PersonaKey;
+  difficulty: DebateOptions["difficulty"];
+  duration: number;
+};
+
+const LAST_ROOM_KEY = "verdict-last-room-v1";
+
+function loadLastRoom(): LastRoom | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_ROOM_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastRoom>;
+    if (parsed.position !== "for" && parsed.position !== "against") return null;
+    if (!personas.some((person) => person.key === parsed.persona)) return null;
+    if (!difficultyOptions.some((option) => option.value === parsed.difficulty)) return null;
+    if (typeof parsed.duration !== "number" || parsed.duration < 2 || parsed.duration > 10) return null;
+    return {
+      position: parsed.position,
+      persona: parsed.persona as PersonaKey,
+      difficulty: parsed.difficulty as DebateOptions["difficulty"],
+      duration: parsed.duration,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLastRoom(room: LastRoom) {
+  try {
+    window.localStorage.setItem(LAST_ROOM_KEY, JSON.stringify(room));
+  } catch {
+    /* A convenience — the session starts either way. */
+  }
+}
+
 function viewFromHash(): View {
   const hash = window.location.hash.replace("#/", "").replace("#", "");
   if (SETTINGS_SECTION_IDS.has(hash)) return "settings";
@@ -387,6 +415,10 @@ function VerdictLoadingPreview() {
 
 export default function App() {
   const { session, user, signOut, loading: authLoading } = useAuth();
+  // Framer's animations ignore `prefers-reduced-motion`, so the page
+  // transition is gated here instead.
+  const pageMotion = useCalmMotion();
+  const messageMotion = useCalmMessageMotion();
   const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(PENDING_SETTINGS_KEY));
   const [authCallbackPending, setAuthCallbackPending] = useState(() => isSupabaseAuthCallback());
   const [authRecoveryFlow, setAuthRecoveryFlow] = useState(() => isPasswordRecoveryCallback());
@@ -435,6 +467,17 @@ export default function App() {
   const [setupMode, setSetupMode] = useState<SetupMode>("fresh");
   const [setupFocus, setSetupFocus] = useState<PracticeFocus | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<ArenaSnapshot | null>(null);
+  // A new round waiting on the learner's answer about the unfinished one.
+  const [pendingStart, setPendingStart] = useState<{
+    prefill?: {
+      topic: string;
+      position: "for" | "against";
+      persona: PersonaKey;
+      difficulty: DebateOptions["difficulty"];
+      duration: number;
+    };
+    openVoiceAfterStart: boolean;
+  } | null>(null);
   const [recentMotions, setRecentMotions] = useState<string[]>(() => loadRecentMotions());
   const [learnerName, setLearnerName] = useState<string | null>(null);
   const [authPurpose, setAuthPurpose] = useState<"voice" | null>(null);
@@ -468,6 +511,8 @@ export default function App() {
   const [streamReplies, setStreamReplies] = useState(() => loadApplicationSettings(PENDING_SETTINGS_KEY).streamReplies);
   const [modelStatus, setModelStatus] = useState<ModelStatus>({ status: "unknown" });
   const [modelChecking, setModelChecking] = useState(false);
+  // Whether the health check has run at least once, whatever its answer was.
+  const [modelChecked, setModelChecked] = useState(false);
   const clockPausedRef = useRef(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -533,6 +578,10 @@ export default function App() {
     0,
   );
   const lastLearnerMessage = [...messages].reverse().find((message) => message.speaker === "learner" && message.content.trim());
+  // A screen reader is told once per finished turn, not once per streamed
+  // fragment: the announcement holds the committed text and is replaced only
+  // when a new turn completes.
+  const announcement = useCommittedAnnouncement(messages, streaming || challenging);
   // Disabled buttons never fire hover, so the reason a control is locked has
   // to be visible text rather than a tooltip.
   const challengeHint = challenging || streaming || secondsLeft === 0
@@ -732,13 +781,20 @@ export default function App() {
     try {
       setModelStatus(await loadModelStatus(appSettings.model));
     } finally {
+      // The wait ends even when the check could not reach the API: a failed
+      // check must not disable the room for good.
+      setModelChecked(true);
       setModelChecking(false);
     }
   }
 
   // The setup and arena paths tell the learner when the model is simply not running.
   useEffect(() => {
-    if (view === "setup" || view === "arena") void checkModel();
+    if (view === "setup" || view === "arena") {
+      // A new model needs a new answer before the composer opens.
+      setModelChecked(false);
+      void checkModel();
+    }
   }, [view, appSettings.model]);
 
   // Put the selected model in memory at app load and immediately after a
@@ -1063,6 +1119,22 @@ export default function App() {
     duration: number;
   }, openVoiceAfterStart = false) {
     if (startingSession) return;
+    // An unfinished round is the learner's own work. Starting a new one must
+    // not throw it away without asking.
+    if (savedSnapshot && savedSnapshot.messages.some((message) => message.speaker === "learner")) {
+      setPendingStart({ prefill, openVoiceAfterStart });
+      return;
+    }
+    beginSession(prefill, openVoiceAfterStart);
+  }
+
+  function beginSession(prefill?: {
+    topic: string;
+    position: "for" | "against";
+    persona: PersonaKey;
+    difficulty: DebateOptions["difficulty"];
+    duration: number;
+  }, openVoiceAfterStart = false) {
     const chosenTopic = (prefill?.topic ?? activeTopic).trim();
     const chosenDuration = prefill?.duration ?? duration;
     if (!chosenTopic) return;
@@ -1156,6 +1228,13 @@ export default function App() {
       }
     }
     setSessionId((current) => current + 1);
+    // Remember the room terms, so the next setup opens where this one left off.
+    saveLastRoom({
+      position: prefill?.position ?? position,
+      persona: prefill?.persona ?? persona,
+      difficulty: prefill?.difficulty ?? difficulty,
+      duration: chosenDuration,
+    });
     const recent = chosenTopic.slice(0, 240);
     if (recent) {
       setRecentMotions((current) => {
@@ -1191,15 +1270,18 @@ export default function App() {
     // The same list the learner sees, so the motion the room opens with is
     // the first one on the setup screen.
     const orderedTopics = mergedMotionTitles(bankTopics.map((topic) => topic.title), starterTopics, learnerPrefs);
+    // The room terms the learner used last, so setting up again is one click
+    // rather than four choices. A focused or rematch round overrides them.
+    const lastRoom = mode === "fresh" ? loadLastRoom() : null;
     pendingVoiceStartRef.current = null;
     setAuthPurpose(null);
     setTopicChoice(orderedTopics[0] ?? starterTopics[0]);
     setCustomTopic("");
-    setPosition("for");
-    setPersona(recommendation.persona);
-    setDifficulty(recommendation.difficulty);
-    setDuration(recommendation.duration);
-    setSecondsLeft(recommendation.duration * 60);
+    setPosition(lastRoom?.position ?? "for");
+    setPersona(lastRoom?.persona ?? recommendation.persona);
+    setDifficulty(lastRoom?.difficulty ?? recommendation.difficulty);
+    setDuration(lastRoom?.duration ?? recommendation.duration);
+    setSecondsLeft((lastRoom?.duration ?? recommendation.duration) * 60);
     setSetupStep(1);
     setSetupMode(mode);
     setSetupFocus(null);
@@ -1847,6 +1929,14 @@ export default function App() {
     }
   }
 
+  /** Return to the archive a verdict was opened from. */
+  function returnToArchive() {
+    setPendingArchiveVerdict(null);
+    setAccountFocusId(null);
+    setAccountStartSection("analysis");
+    setView("account");
+  }
+
   function returnHome() {
     pendingVoiceStartRef.current = null;
     setAuthPurpose(null);
@@ -1987,9 +2077,12 @@ export default function App() {
       notice = "The conversation is loaded, but its archive status could not be updated.";
     }
     try {
-      await deleteDebateAnalysis(record.id);
+      // The earlier review is marked, not deleted: the learner can still read
+      // it while the round is open, and the archive says plainly that it
+      // covers the earlier turns.
+      await supersedeDebateAnalysis(record.id);
     } catch {
-      notice = "The conversation is loaded, but its earlier case review could not be cleared. Review again when you finish.";
+      notice = "The conversation is loaded, but its earlier case review could not be marked as out of date. Review again when you finish.";
     }
     setRecordNotice(notice);
     setSessionId((current) => current + 1);
@@ -1998,6 +2091,11 @@ export default function App() {
   }
 
   const modelOffline = modelStatus.status === "model_unavailable";
+  // The health check runs when the room opens. Until it answers, the send
+  // button waits rather than letting the learner discover an offline model
+  // after a 30-second failed turn. A check that could not reach the API is
+  // not the same as a model that is missing, so the wait ends either way.
+  const modelUnchecked = modelStatus.status === "unknown" && !modelChecked;
 
   if (requiresAccount(view) && authLoading) {
     return <div className="protected-route-loading" role="status">Checking your sign-in…</div>;
@@ -2202,24 +2300,34 @@ export default function App() {
                 </div>
               )}
               <nav className="fixture-steps" aria-label="Debate setup steps">
-                {(["Motion", "Side", "Opponent", "Round"] as const).map((label, index) => (
-                  <Fragment key={label}>
-                    {index > 0 && <span className="fixture-connector" aria-hidden="true" />}
-                    <button
-                      type="button"
-                      className={setupStep === index + 1 ? "current" : setupStep > index + 1 ? "complete" : "upcoming"}
-                      aria-current={setupStep === index + 1 ? "step" : undefined}
-                      aria-label={`Go to step ${index + 1}: ${label}`}
-                      onClick={() => {
-                        setSetupStep((index + 1) as 1 | 2 | 3 | 4);
-                        window.scrollTo(0, 0);
-                      }}
-                    >
-                      <i aria-hidden="true">{index + 1}</i>
-                      <span>{label}</span>
-                    </button>
-                  </Fragment>
-                ))}
+                {(["Motion", "Side", "Opponent", "Round"] as const).map((label, index) => {
+                  const step = (index + 1) as 1 | 2 | 3 | 4;
+                  // A step can be opened only once it has been reached: the
+                  // motion has to exist before the side, the opponent, and the
+                  // round length mean anything.
+                  const reachable = step <= setupStep;
+                  return (
+                    <Fragment key={label}>
+                      {index > 0 && <span className="fixture-connector" aria-hidden="true" />}
+                      <button
+                        type="button"
+                        className={setupStep === step ? "current" : setupStep > step ? "complete" : "upcoming"}
+                        aria-current={setupStep === step ? "step" : undefined}
+                        aria-label={`Go to step ${index + 1}: ${label}`}
+                        disabled={!reachable}
+                        title={reachable ? undefined : "Finish the earlier steps first."}
+                        onClick={() => {
+                          setSetupStep(step);
+                          window.scrollTo(0, 0);
+                        }}
+                      >
+                        <i aria-hidden="true">{index + 1}</i>
+                        <span>{label}</span>
+                      </button>
+                    </Fragment>
+                  );
+                })}
+                <span className="fixture-step-count" aria-live="polite">STEP {setupStep} OF 4</span>
               </nav>
               {modelOffline && (
                 <div className="inline-notice" role="status">
@@ -2345,6 +2453,38 @@ export default function App() {
                 </button>
               </div>}
             </div>
+            {pendingStart && (
+              <div className="setup-conflict" role="alertdialog" aria-labelledby="setup-conflict-title" aria-describedby="setup-conflict-text">
+                <h2 id="setup-conflict-title">You have an unfinished round.</h2>
+                <p id="setup-conflict-text">
+                  {savedSnapshot
+                    ? `${savedSnapshot.messages.filter((message) => message.speaker === "learner").length} of your turns on “${(savedSnapshot.customTopic.trim() || savedSnapshot.topicChoice).slice(0, 80)}” are still here.`
+                    : "An unfinished round is still here."}{" "}
+                  Starting a new one discards it.
+                </p>
+                <div className="setup-conflict-actions">
+                  <button className="button button-dark" type="button" onClick={() => {
+                    const pending = pendingStart;
+                    setPendingStart(null);
+                    if (savedSnapshot) resumeSnapshot(savedSnapshot);
+                    else beginSession(pending?.prefill, pending?.openVoiceAfterStart);
+                  }}>
+                    Resume the unfinished round
+                  </button>
+                  <button className="button button-light" type="button" onClick={() => {
+                    const pending = pendingStart;
+                    setPendingStart(null);
+                    clearSnapshot();
+                    beginSession(pending?.prefill, pending?.openVoiceAfterStart);
+                  }}>
+                    Discard it and start this one
+                  </button>
+                  <button className="text-link" type="button" onClick={() => setPendingStart(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {setupStep < 4 && <div className="fixture-next-cue"><span>NEXT</span><b>{["", "Choose your side.", "Meet your opponent.", "Set the round."][setupStep]}</b><small>{["", "Argue for or against the motion.", "Choose the voice that will challenge your case.", "Set the pressure and length of your rehearsal."][setupStep]}</small></div>}
             {!activeTopic.trim() && (
               <p className="setup-hint" role="status">Choose a motion above, or write your own, to begin.</p>
@@ -2370,6 +2510,8 @@ export default function App() {
                     difficulty={difficulty}
                     preferences={learnerAim()}
                     model={appSettings.model}
+                    adaptiveTactics={appSettings.adaptiveTactics}
+                    replyLength={appSettings.replyLength}
                     streamReplies={streamReplies}
                     streamRepliesDefault={appSettings.streamReplies}
                     onStreamRepliesChange={setStreamReplies}
@@ -2437,6 +2579,8 @@ export default function App() {
               </aside>
 
               <section className="transcript-panel" role="region" aria-label="Live debate transcript">
+                {/* One announcement per finished turn, never per fragment. */}
+                <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
                 <div className="transcript-heading"><div><h2>The debate</h2>{continuation && <p>Earlier turns from your archive are part of this conversation.</p>}</div><div className="transcript-heading-actions"><button type="button" className={`stream-toggle${streamReplies ? " is-on" : ""}`} aria-pressed={streamReplies} onClick={() => setStreamReplies((value) => !value)} title="This session only: reveal the reply progressively once it has been checked. Turn off to wait for the full, checked reply.">{streamReplies ? "Reveal reply" : "Full reply"}</button>{streamReplies !== appSettings.streamReplies && <button type="button" className="stream-save" onClick={() => rememberStreamReplies(streamReplies)} title="Save this as your default for future rounds">Remember</button>}<span className="round-counter"><span>TURN</span> {Math.max(1, learnerTurns.length).toString().padStart(2, "0")}</span></div></div>
                 <AnimatePresence initial={false}>
                   {cueVisible && (
@@ -2475,11 +2619,10 @@ export default function App() {
                   onScroll={handleTranscriptScroll}
                   className="transcript-scroll"
                   role="log"
-                  // Announcing every streamed fragment makes a screen reader read
-                  // the reply letter by letter. The region goes quiet while a
-                  // reply is written and speaks up once it is committed.
-                  aria-live={streaming ? "off" : "polite"}
-                  aria-relevant="additions"
+                  // The transcript itself is browsed, not announced: a live
+                  // region here would read every streamed fragment aloud.
+                  // The announcement below speaks once per committed turn.
+                  aria-live="off"
                   aria-busy={streaming || challenging}
                 >
                   {messages.length === 0 && (
@@ -2489,9 +2632,7 @@ export default function App() {
                     <motion.article
                       key={message.id}
                       className={`message-card ${message.speaker === "learner" ? "message-learner" : "message-opponent"} ${message.kind === "challenge" ? "message-challenge" : ""} ${continuation && index < continuedHistoryCount ? "message-history" : ""}`}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.28 }}
+                      {...messageMotion}
                     >
                       <div className="message-meta">
                         <span className={`message-speaker ${message.speaker}`}>
@@ -2597,12 +2738,12 @@ export default function App() {
                     </button>
                     <button
                       className="send-button"
-                      disabled={!draft.trim() || streaming || modelOffline || (secondsLeft === 0 && !graceTurn)}
+                      disabled={!draft.trim() || streaming || modelOffline || modelUnchecked || (secondsLeft === 0 && !graceTurn)}
                       type="submit"
                       aria-describedby={modelOffline ? "composer-model-hint" : undefined}
                     >
-                      {streaming ? <LoaderCircle size={16} className="spin" /> : <Send size={15} />}
-                      <span>{streaming ? "Drafting and reviewing" : modelOffline ? "Model offline" : "Make your case"}</span>
+                      {streaming || modelUnchecked ? <LoaderCircle size={16} className="spin" /> : <Send size={15} />}
+                      <span>{streaming ? "Drafting and reviewing" : modelOffline ? "Model offline" : modelUnchecked ? "Checking the model" : "Make your case"}</span>
                     </button>
                   </div>
                 </form>
@@ -2643,6 +2784,14 @@ export default function App() {
             <header className={`verdict-header verdict-header-review${verdictComputing ? " is-computing" : ""}`}>
               <button className="arena-brand" type="button" onClick={returnHome} aria-label="Verdict home"><span className="brand-mark"><BookOpenText size={16} /></span><span>VERDICT<span className="brand-period">.</span></span></button>
               <span className="verdict-header-title">DEBATE REVIEW <i aria-hidden="true">—</i> {verdictComputing ? "IN PROGRESS" : "COMPLETED"}</span>
+              {pendingArchiveVerdict && (
+                // A verdict opened from the archive must be able to go back to
+                // it: today only the brand leaves, and the archive is the
+                // learner's record of every round.
+                <button className="verdict-back-to-archive" type="button" onClick={returnToArchive}>
+                  <ArrowLeft size={15} aria-hidden="true" /> Back to archive
+                </button>
+              )}
             </header>
             <section className="verdict-content verdict-content-review">
               <div className="verdict-heading-row">

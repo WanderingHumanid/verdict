@@ -79,6 +79,7 @@
 .closing-option li svg { flex: 0 0 auto; margin-top: 2px; color: #45695e; }
 .closing-dash { margin-top: -1px; color: #8d4035; font: 12px var(--mono); }
 .closing-option .button { margin-top: 4px; justify-self: start; min-height: 46px; padding-inline: 16px; }
+.closing-option-note { margin-top: 9px !important; color: #6d655a !important; font-size: 10.5px !important; line-height: 1.5 !important; }
 
 .closing-footnote { margin: 14px 0 0; color: #655d52; font-size: 11px; line-height: 1.65; }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bot, Check, ChevronDown, ChevronUp, Cpu, Download, History, LoaderCircle, MessageSquareText, Printer, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { EmptyCueArt } from "../../components/CueArt";
 import { MarkdownText } from "../../components/Markdown";
-import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
+import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateAnalysisEntry, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
 import { loadAppCapabilities, type AnalysisReport, type JudgeVerdict } from "../../services/debate-api";
 import { listPresentationFeedbacks, loadPresentationFeedbackForSession, createPresentationAudioUrl, type PresentationFeedback } from "../../services/presentation-records";
 import type { PresentationResult } from "../../services/presentation-api";
@@ -183,7 +183,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const newTheme = theme === "new";
   const { user, session } = useAuth();
   const [records, setRecords] = useState<DebateRecord[]>([]);
-  const [selected, setSelected] = useState<{ session: DebateRecord; turns: DebateRecordTurn[]; analysis: AnalysisReport | null; verdict: JudgeVerdict | null; delivery: PresentationResult | null } | null>(null);
+  const [selected, setSelected] = useState<{ session: DebateRecord; turns: DebateRecordTurn[]; analysis: AnalysisReport | null; superseded: boolean; verdict: JudgeVerdict | null; delivery: PresentationResult | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingRecord, setLoadingRecord] = useState("");
   const [error, setError] = useState("");
@@ -204,7 +204,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const detailRef = useRef<HTMLElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const focusHandledRef = useRef<string | null>(null);
-  const tabTouchedRef = useRef(false);
   const [storedPlan, setStoredPlan] = useState<StoredPlan | null>(null);
   const [completedDrills, setCompletedDrills] = useState<Set<number>>(new Set());
   const [drillBusy, setDrillBusy] = useState<number | null>(null);
@@ -214,6 +213,8 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [dataBusy, setDataBusy] = useState(false);
   const [dangerConfirm, setDangerConfirm] = useState<"data" | "account" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Continuing a round extends its transcript, so the learner is asked first.
+  const [confirmContinue, setConfirmContinue] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState("");
@@ -254,7 +255,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     : null;
 
   useEffect(() => {
-    tabTouchedRef.current = true;
     setTab(initialSection);
   }, [initialSection]);
 
@@ -322,7 +322,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     }
     focusHandledRef.current = focusRecordId;
     // Opening a saved rehearsal means the archive, whatever tab we started on.
-    tabTouchedRef.current = true;
     setTab("archive");
     if (index >= 5) setShowAllRecords(true);
     void openRecord(focusRecordId).finally(() => onFocusConsumed?.());
@@ -396,7 +395,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   }
 
   function selectTab(next: TabKey) {
-    tabTouchedRef.current = true;
     setTab(next);
     if (!window.matchMedia("(max-width: 900px)").matches) return;
     window.requestAnimationFrame(() => {
@@ -409,14 +407,14 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     setLoadingRecord(recordId);
     setError("");
     try {
-      const [record, analysis, verdict, delivery] = await Promise.all([
+      const [record, analysisEntry, verdict, delivery] = await Promise.all([
         loadDebateRecord(recordId),
-        loadDebateAnalysis(recordId),
+        loadDebateAnalysisEntry(recordId),
         loadDebateVerdict(recordId),
         loadPresentationFeedbackForSession(recordId),
       ]);
       setConfirmDelete(false);
-      setSelected({ ...record, analysis, verdict, delivery });
+      setSelected({ ...record, analysis: analysisEntry.report, superseded: analysisEntry.superseded, verdict, delivery });
     } catch {
       setError("We could not open this rehearsal. Check your connection and try again.");
     } finally {
@@ -1479,7 +1477,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           <section ref={detailRef} className="record-detail" role="region" aria-label="Saved debate transcript">
             <div className="record-detail-head">
               <div><span>THE MOTION</span><h2>{selected.session.topic}</h2></div>
-              <button onClick={() => { setSelected(null); setConfirmDelete(false); }} aria-label="Back to archive"><ArrowLeft size={16} /></button>
+              <button onClick={() => { setSelected(null); setConfirmDelete(false); setConfirmContinue(false); }} aria-label="Back to archive"><ArrowLeft size={16} /></button>
             </div>
             <div className="record-detail-meta">{opponentName(selected.session.persona)} · {selected.session.learner_position === "for" ? "In favour" : "Against"} · {formatDate(selected.session.started_at)}</div>
             <div className="record-detail-turns">
@@ -1508,7 +1506,13 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               </section>
             )}
             {selected.analysis && <section className="archive-analysis">
-              <span>CASE REVIEW</span>
+              <span>CASE REVIEW{selected.superseded ? " · SUPERSEDED" : ""}</span>
+              {selected.superseded && (
+                <p className="archive-partial">
+                  This review covers the turns as they were saved. You continued the round in the debate
+                  room, so a new review is being written for the extended transcript.
+                </p>
+              )}
               {selected.verdict && (
                 <p className="archive-verdict-score">
                   <b>WEIGHTED VERDICT</b>
@@ -1537,9 +1541,23 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               <button className="button button-dark" onClick={() => onViewVerdict(selected.session, selected.turns, selected.analysis, selected.verdict, selected.delivery)}>
                 <ArrowUpRight size={15} /> View full verdict
               </button>
-              <button className="button button-light" onClick={() => onContinue(selected.session, selected.turns)}>
-                Continue in the debate room <ArrowRight size={15} />
-              </button>
+              {confirmContinue ? (
+                <>
+                  <button className="button button-dark" onClick={() => {
+                    setConfirmContinue(false);
+                    onContinue(selected.session, selected.turns);
+                  }}>
+                    Continue — the earlier review is marked as out of date <ArrowRight size={15} />
+                  </button>
+                  <button className="button button-light" onClick={() => setConfirmContinue(false)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button className="button button-light" onClick={() => setConfirmContinue(true)}>
+                  Continue in the debate room <ArrowRight size={15} />
+                </button>
+              )}
               <button
                 className={`button button-light danger${confirmDelete ? " armed" : ""}`}
                 type="button"
@@ -1548,7 +1566,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               >
                 <Trash2 size={15} /> {deleting ? "Deleting" : confirmDelete ? "Tap again to delete" : "Delete this rehearsal"}
               </button>
-              <p>Saved turns, including follow-ups, will appear in the room with a fresh clock. The earlier case review is cleared because it no longer covers the extended transcript.</p>
+              <p>Saved turns, including follow-ups, will appear in the room with a fresh clock. The earlier case review stays here, marked as covering the earlier turns, until the new review lands.</p>
             </div>
           </section>
         )}

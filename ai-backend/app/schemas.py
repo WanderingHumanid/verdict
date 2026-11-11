@@ -77,6 +77,9 @@ class DebateRequest(BaseModel):
     preferences: PracticePreferences | None = None
     adaptive_tactics: bool = True
     reply_length: Literal["concise", "standard", "voice"] = "standard"
+    # The reply is spoken aloud. The prompt writes for the ear rather than
+    # the page, and the length comes from the learner's own setting.
+    spoken: bool = False
     # The local Ollama model the learner selected in Settings.
     model: LocalModel | None = None
 

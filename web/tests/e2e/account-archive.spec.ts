@@ -81,6 +81,54 @@ async function mockSupabase(page: Page) {
   );
 }
 
+test("an unfinished round is not discarded without asking", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await goToHome(page);
+
+  // A saved snapshot with a learner turn in it.
+  await page.evaluate(() => {
+    window.sessionStorage.setItem(
+      "verdict-arena-snapshot",
+      JSON.stringify({
+        messages: [
+          { id: "m1", speaker: "learner", content: "Schools should ban phones during lessons." },
+        ],
+        draft: "",
+        secondsLeft: 240,
+        duration: 5,
+        topicChoice: "Should schools ban phones during lessons?",
+        customTopic: "",
+        position: "for",
+        persona: "skeptic",
+        difficulty: "challenge",
+        sessionId: 1,
+        startedAt: Date.now(),
+        recordId: null,
+        savedAt: Date.now(),
+      }),
+    );
+  });
+  await page.reload();
+  await expect(page.getByText("REHEARSAL IN PROGRESS")).toBeVisible();
+
+  // Setting up a new round asks before throwing the old one away.
+  await page.getByRole("button", { name: "Set up debate" }).first().click();
+  for (const heading of ["Your motion", "Choose your side.", "Your opponent", "Set the round."]) {
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    if (heading !== "Set the round.") {
+      await page.getByRole("button", { name: "Continue" }).click();
+    }
+  }
+  await page.getByRole("button", { name: "Start rehearsal" }).click();
+
+  await expect(page.getByRole("heading", { name: "You have an unfinished round." })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Resume the unfinished round/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Discard it and start this one/ })).toBeVisible();
+  // The learner is still in setup, not silently in a new room.
+  await expect(page.getByText("LIVE REHEARSAL")).toHaveCount(0);
+});
+
 test("the public page's navigation points at sections that exist", async ({ page }) => {
   await page.goto("/");
   await page.waitForFunction(() => window.location.hash === "#/");

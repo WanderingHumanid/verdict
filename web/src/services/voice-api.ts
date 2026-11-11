@@ -89,6 +89,8 @@ export type VoiceConfig = {
   difficulty: "warm-up" | "challenge" | "cross-examination";
   preferences?: PracticePreferences | null;
   adaptive_tactics?: boolean;
+  /** The reply length from Settings, so a spoken round honours it too. */
+  reply_length?: "concise" | "standard";
   model?: LocalModel;
   reset?: boolean;
   history?: Array<{ speaker: "learner" | "opponent"; content: string }>;

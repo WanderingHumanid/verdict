@@ -130,12 +130,15 @@ test("a saved debate reopens with its follow-up metadata and can continue", asyn
   await expect(page.getByText("FOLLOW-UP 1 OF 2")).toBeVisible();
   await expect(page.getByText("Attention improves when phones are away.").first()).toBeVisible();
 
+  // Continuing a round asks first, because it marks the earlier review as
+  // out of date rather than silently replacing it.
   await page.getByRole("button", { name: /Continue in the debate room/ }).click();
+  await page.getByRole("button", { name: /Continue — the earlier review is marked as out of date/ }).click();
   await expect(page.getByText("CONTINUED REHEARSAL")).toBeVisible();
   await expect(page.getByText("FOLLOW-UP 1 OF 2")).toBeVisible();
   expect(streamRequests, "continuing must not request a new opening reply").toHaveLength(0);
 
   await page.getByRole("button", { name: /Ask a follow-up/ }).click();
   await expect(page.getByText("FOLLOW-UP 2 OF 2")).toBeVisible();
-  await expect(page.getByText("Which study shows that? (2)")).toBeVisible();
+  await expect(page.getByText("Which study shows that? (2)", { exact: true })).toBeVisible();
 });

@@ -94,6 +94,10 @@ html[data-theme="new"] .fixture-steps i { width: 27px; height: 27px; border: 1px
 html[data-theme="new"] .fixture-steps .current { color: var(--cue-deep) !important; }
 html[data-theme="new"] .fixture-steps .current i { border: 2px solid var(--cue); outline: 2px solid var(--paper); box-shadow: 0 0 0 3px var(--cue); }
 html[data-theme="new"] .fixture-steps .complete i { color: var(--paper-light); border-color: #315e4b; background: #315e4b; font-size: 11px; }
+/* A step that has not been reached yet is not a destination. */
+html[data-theme="new"] .fixture-steps > button:disabled { cursor: not-allowed; opacity: .45; }
+html[data-theme="new"] .fixture-steps > button:disabled:hover { color: #34495d; }
+html[data-theme="new"] .fixture-step-count { margin-left: auto; align-self: center; color: #5c6b78; font: 9px var(--mono); letter-spacing: .12em; }
 html[data-theme="new"] .fixture-connector { height: 1px; margin: 0 8px 23px; background: #71818c; }
 html[data-theme="new"] .fixture-layout { grid-template-columns: minmax(0, 2.15fr) minmax(300px, .95fr); gap: 24px; align-items: start; }
 html[data-theme="new"] .fixture-layout .motion-panel { padding: 0; border: 0; background: transparent; }

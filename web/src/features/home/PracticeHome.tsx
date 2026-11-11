@@ -163,6 +163,9 @@ export function PracticeHome({
   onOpenRecord: (recordId: string) => void;
 }) {
   const [records, setRecords] = useState<DebateRecord[]>([]);
+  // The record list arrives after the first paint. Showing a zero count in the
+  // meantime reads as "you have no rounds", which is a different claim.
+  const [recordsLoading, setRecordsLoading] = useState(true);
   const [storedPlan, setStoredPlan] = useState<StoredPlan | null>(() => userId ? readCachedLearningPlan(userId) : null);
   const [planOwnerId, setPlanOwnerId] = useState(userId);
   const [planLoading, setPlanLoading] = useState(true);
@@ -186,6 +189,7 @@ export function PracticeHome({
     let active = true;
     if (!userId) {
       setRecords([]);
+      setRecordsLoading(false);
       setStoredPlan(null);
       setPlanOwnerId(null);
       setPlanLoading(authLoading);
@@ -197,7 +201,8 @@ export function PracticeHome({
     setPlanLoading(!cached);
     void listDebateRecords(3)
       .then((data) => { if (active) setRecords(data.slice(0, 3)); })
-      .catch(() => { if (active) setRecords([]); });
+      .catch(() => { if (active) setRecords([]); })
+      .finally(() => { if (active) setRecordsLoading(false); });
     void listLearningPlans(1)
       .then((plans) => {
         if (!active) return;
@@ -240,9 +245,9 @@ export function PracticeHome({
 
       <div className="fixture-line" aria-label="Your practice snapshot">
         <span className="fixture-current">Practice desk</span>
-        <span className="fixture-pair"><small>Recent</small><b>{records.length.toString().padStart(2, "0")}</b><strong>{records.length === 1 ? "round" : "rounds"}</strong></span>
+        <span className="fixture-pair"><small>Recent</small>{recordsLoading ? <i className="fixture-count-skeleton" aria-hidden="true" /> : <><b>{records.length.toString().padStart(2, "0")}</b><strong>{records.length === 1 ? "round" : "rounds"}</strong></>}</span>
         <span className="fixture-pair fixture-next"><small>Focus</small>{hasRoomPreferences ? <span>{preferenceFocus}</span> : plan ? <span>{plan.plan.headline}</span> : isPlanLoading ? <span className="plan-loading-line" aria-hidden="true" /> : <span>{preferenceFocus}</span>}</span>
-        <span className="fixture-sample"><small>Last round</small><span>{records[0]?.topic ?? "No saved rounds yet"}</span></span>
+        <span className="fixture-sample"><small>Last round</small>{recordsLoading ? <span className="plan-loading-line" aria-hidden="true" /> : <span>{records[0]?.topic ?? "No saved rounds yet"}</span>}</span>
       </div>
 
       <section className="programme-main" aria-label="Choose a practice mode">
@@ -291,8 +296,14 @@ export function PracticeHome({
             </div>
             <div>
               <span className="programme-label">Recent work</span>
-              <h3>{records.length ? `${records.length} recent ${records.length === 1 ? "round" : "rounds"}` : "Ready when you are"}</h3>
-              <p>{records[0] ? `${records[0].status === "completed" ? "Completed" : "In progress"} · ${dateLabel(records[0].started_at)}` : "Your sessions and reviews will collect here."}</p>
+              {recordsLoading ? (
+                <div className="drill-plan-skeleton" aria-hidden="true"><i /><i /></div>
+              ) : (
+                <>
+                  <h3>{records.length ? `${records.length} recent ${records.length === 1 ? "round" : "rounds"}` : "Ready when you are"}</h3>
+                  <p>{records[0] ? `${records[0].status === "completed" ? "Completed" : "In progress"} · ${dateLabel(records[0].started_at)}` : "Your sessions and reviews will collect here."}</p>
+                </>
+              )}
             </div>
           </div>
           <div className="motion-actions">
@@ -307,7 +318,15 @@ export function PracticeHome({
           <h2 id="recent-title">Recent work</h2>
           <button type="button" onClick={onArchive}>View all <ArrowRight size={16} aria-hidden="true" /></button>
         </div>
-        {records.length > 0 ? (
+        {recordsLoading ? (
+          <div className="programme-recent-list" aria-busy="true" aria-label="Loading your recent rehearsals">
+            {[0, 1, 2].map((row) => (
+              <div className="programme-recent-row is-skeleton" key={row} aria-hidden="true">
+                <i /><i /><i />
+              </div>
+            ))}
+          </div>
+        ) : records.length > 0 ? (
           <div className="programme-recent-list">
             {records.map((record) => (
               <button className="programme-recent-row" type="button" key={record.id} onClick={() => onOpenRecord(record.id)}>

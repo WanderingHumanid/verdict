@@ -124,7 +124,23 @@ export async function saveDebateAnalysis(sessionId: string, report: AnalysisRepo
   const { error } = await requireClient().from("debate_analyses").upsert({
     session_id: sessionId,
     report,
+    // A fresh review covers the whole transcript again.
+    superseded: false,
   }, { onConflict: "session_id" });
+  if (error) throw error;
+}
+
+/**
+ * Mark a saved review as no longer describing the round.
+ *
+ * The review stays readable while the learner is still in the room; it is
+ * labelled as covering the earlier turns rather than deleted out from under
+ * them.
+ */
+export async function supersedeDebateAnalysis(sessionId: string) {
+  const { error } = await requireClient().from("debate_analyses")
+    .update({ superseded: true })
+    .eq("session_id", sessionId);
   if (error) throw error;
 }
 
@@ -172,6 +188,28 @@ export async function loadDebateAnalysis(sessionId: string) {
     .maybeSingle();
   if (error) throw error;
   return (data?.report as AnalysisReport | undefined) ?? null;
+}
+
+/**
+ * A saved review and whether it still describes the round.
+ *
+ * A continued round keeps its earlier review, marked as covering the earlier
+ * turns, until the new review lands.
+ */
+export async function loadDebateAnalysisEntry(sessionId: string): Promise<{
+  report: AnalysisReport | null;
+  superseded: boolean;
+}> {
+  const { data, error } = await requireClient()
+    .from("debate_analyses")
+    .select("report, superseded")
+    .eq("session_id", sessionId)
+    .maybeSingle();
+  if (error) throw error;
+  return {
+    report: (data?.report as AnalysisReport | undefined) ?? null,
+    superseded: data?.superseded === true,
+  };
 }
 
 export async function loadDebateVerdict(sessionId: string) {

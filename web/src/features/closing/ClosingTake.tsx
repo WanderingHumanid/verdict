@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, BookOpenText, Check, Mic } from "lucide-react";
 import { PresentationRoom } from "../presentation/PresentationRoom";
 import type { DeliveryTake } from "../../services/presentation-records";
+import { closingSkipRemembered, rememberClosingSkip } from "../../services/closing-preference";
 import "./closing.css";
 
 type Stage = "offer" | "record" | "decline";
@@ -25,7 +26,9 @@ export type ClosingTakeProps = {
  *
  * A closing take is the only input that scores Delivery, so declining has to be
  * as explicit as accepting: both cards state what happens to the weighted
- * score, and the skip path repeats the consequence before it is taken.
+ * score. The consequence stays on this screen rather than behind a second
+ * page, and once the learner has skipped in this session the skip becomes a
+ * single click.
  *
  * `embedded` renders the same decision inside the voice room sheet, where the
  * page header and overline would be out of place.
@@ -38,6 +41,7 @@ export function ClosingTakePanel({
   const [stage, setStage] = useState<Stage>("offer");
   const [take, setTake] = useState<DeliveryTake | null>(null);
   const [recording, setRecording] = useState(false);
+  const [skipConfirmed, setSkipConfirmed] = useState(() => closingSkipRemembered());
   const declineRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -53,6 +57,13 @@ export function ClosingTakePanel({
   function continueToVerdict() {
     if (!take || recording) return;
     onContinue(take);
+  }
+
+  /** Skipping is remembered, so the next round in this session is one click. */
+  function skipToVerdict() {
+    rememberClosingSkip();
+    setSkipConfirmed(true);
+    onContinue(null);
   }
 
   return (
@@ -134,9 +145,20 @@ export function ClosingTakePanel({
                     <li><span className="closing-dash" aria-hidden="true">—</span> One of five scores is missing</li>
                     <li><span className="closing-dash" aria-hidden="true">—</span> The review reads the transcript only</li>
                   </ul>
-                  <button className="button button-light" type="button" onClick={() => setStage("decline")}>
-                    Skip the take
-                  </button>
+                  {skipConfirmed ? (
+                    <>
+                      <button className="button button-light" type="button" onClick={skipToVerdict}>
+                        Skip the take
+                      </button>
+                      <p className="closing-option-note">
+                        You chose to skip in this session, so this goes straight to your scores.
+                      </p>
+                    </>
+                  ) : (
+                    <button className="button button-light" type="button" onClick={() => setStage("decline")}>
+                      Skip the take
+                    </button>
+                  )}
                 </article>
               </div>
 
@@ -163,7 +185,7 @@ export function ClosingTakePanel({
                 debate transcript only.
               </p>
               <div className="closing-take-actions">
-                <button className="button closing-skip" type="button" onClick={() => onContinue(null)}>
+                <button className="button closing-skip" type="button" onClick={skipToVerdict}>
                   Skip — see my scores
                 </button>
                 <button className="button button-light" type="button" onClick={() => setStage("offer")}>
@@ -172,7 +194,7 @@ export function ClosingTakePanel({
               </div>
               <p className="closing-footnote">
                 You can still add a closing take from the verdict later; the weighted score is recalculated
-                when you do.
+                when you do. Skipping is remembered for this session, so the next round takes one click.
               </p>
             </section>
           )}

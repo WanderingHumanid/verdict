@@ -6,6 +6,7 @@ import { DEFAULT_LOCAL_MODEL, type LocalModel } from "../../services/app-setting
 import type { DebateOptions, PracticePreferences } from "../../services/debate-api";
 import { MarkdownText } from "../../components/Markdown";
 import { personaFor } from "../debate-catalog";
+import type { ReplyLength } from "../../services/app-settings";
 import { OpponentEmblem } from "../../components/OpponentEmblem";
 import { useSpeechInput } from "./useSpeechInput";
 import { useSpeechPlayer } from "./useSpeechPlayer";
@@ -21,6 +22,10 @@ type Props = {
   preferences?: PracticePreferences | null;
   /** The local Ollama model selected in Settings. */
   model?: LocalModel;
+  /** The adaptive-tactics switch from Settings, so it applies to spoken rounds. */
+  adaptiveTactics?: boolean;
+  /** The reply length from Settings, so it applies to spoken rounds. */
+  replyLength?: ReplyLength;
   /** Show the opponent's reply sentence by sentence as it is spoken. */
   streamReplies: boolean;
   /** The saved setting, so the room can offer to remember a session change. */
@@ -112,7 +117,7 @@ function sentencesOf(text: string) {
     .filter(Boolean);
 }
 
-export function VoiceRoom({ topic, position, persona, difficulty, preferences, model = DEFAULT_LOCAL_MODEL, streamReplies, streamRepliesDefault, onStreamRepliesChange, onRememberStreamReplies, onTypeInstead, accessToken, history = [], onTurn, onClose, onSignIn, secondsLeft = null, roundSeconds = null, roundOver = false, onFinishRound }: Props) {
+export function VoiceRoom({ topic, position, persona, difficulty, preferences, model = DEFAULT_LOCAL_MODEL, adaptiveTactics, replyLength, streamReplies, streamRepliesDefault, onStreamRepliesChange, onRememberStreamReplies, onTypeInstead, accessToken, history = [], onTurn, onClose, onSignIn, secondsLeft = null, roundSeconds = null, roundOver = false, onFinishRound }: Props) {
   const titleId = useId();
   const [status, setStatus] = useState<Status>("connecting");
   const [lines, setLines] = useState<Line[]>(() => history.map((line) => ({
@@ -161,8 +166,8 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
   const ttsRef = useRef(tts);
   const recoveryNoticeRef = useRef(false);
   const roomRef = useRef<HTMLDialogElement | null>(null);
-  const configRef = useRef({ topic, position, persona, difficulty, preferences, model, accessToken, history });
-  configRef.current = { topic, position, persona, difficulty, preferences, model, accessToken, history };
+  const configRef = useRef({ topic, position, persona, difficulty, preferences, model, adaptiveTactics, replyLength, accessToken, history });
+  configRef.current = { topic, position, persona, difficulty, preferences, model, adaptiveTactics, replyLength, accessToken, history };
   ttsRef.current = tts;
   const chatRef = useRef<HTMLDivElement | null>(null);
   const streamRepliesRef = useRef(streamReplies);
@@ -472,6 +477,10 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           persona: config.persona,
           difficulty: config.difficulty,
           preferences: config.preferences ?? undefined,
+          // The Settings toggles apply to a spoken round exactly as they do
+          // to a typed one.
+          adaptive_tactics: config.adaptiveTactics ?? true,
+          reply_length: config.replyLength ?? "standard",
           model: config.model,
           reset: true,
           history: config.history.slice(-200),
@@ -769,6 +778,11 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             <span>THE MOTION</span>
             <p>{topic}</p>
           </div>
+          <p className="voice-room-settings">
+            {replyLength === "concise" ? "Short replies" : "Standard replies"}
+            {" · "}
+            {adaptiveTactics === false ? "Built-in argument policy only" : "Adaptive debate moves on"}
+          </p>
         </div>
 
         {(error || notice) && (

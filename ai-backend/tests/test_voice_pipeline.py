@@ -448,8 +448,33 @@ def test_a_verified_turn_reads_the_same_state_a_typed_turn_would(monkeypatch):
     state = seen[0]
     assert state["latest"] == "Parking is a subsidy for drivers."
     assert state["voice"] is True
-    assert state["reply_length"] == "voice"
+    # The reply length comes from the learner's own setting, so a spoken
+    # round honours it exactly as a typed one does.
+    assert state["reply_length"] == "standard"
     assert state["persona"] == "skeptic"
+
+
+def test_a_spoken_round_honours_the_learners_reply_length_setting():
+    session = _session()
+    session.reply_length = "concise"
+    seen: list[dict] = []
+
+    async def spy(state):
+        seen.append(state)
+        yield ("final_delta", REPLY)
+        yield ("diagnostics", _diagnostics())
+
+    _run(Recorder(), session=session, openers=None, respond=spy)
+
+    assert seen[0]["reply_length"] == "concise"
+
+
+def test_a_voice_session_rejects_a_reply_length_it_does_not_offer():
+    session = _session()
+    session.configure({"topic": "A motion", "reply_length": "standard"})
+    assert session.reply_length == "standard"
+    session.configure({"reply_length": "ancient-scroll"})
+    assert session.reply_length == "standard"
 
 
 @pytest.mark.parametrize("persona", ["strategist", "skeptic", "diplomat"])

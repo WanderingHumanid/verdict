@@ -12,6 +12,8 @@ from ..local_models import LOCAL_MODELS
 MAX_SESSION_TURNS = 200
 # The delivery cue is available on every third learner turn, at most.
 DELIVERY_CUE_EVERY = 3
+# The reply lengths the settings offer.
+REPLY_LENGTHS = ("concise", "standard")
 
 Position = Literal["for", "against"]
 
@@ -24,7 +26,9 @@ class VoiceSession:
     difficulty: str = "challenge"
     preferences: dict | None = None
     adaptive_tactics: bool = True
-    reply_length: str = "voice"
+    # The reply length the learner chose in Settings. A spoken round honours
+    # it exactly as a typed one does.
+    reply_length: str = "standard"
     model: str | None = None
     memory: list[dict] = field(default_factory=list)
     history: list[dict] = field(default_factory=list)
@@ -101,6 +105,8 @@ class VoiceSession:
         self.preferences = preferences if isinstance(preferences, dict) else None
         if isinstance(payload.get("adaptive_tactics"), bool):
             self.adaptive_tactics = bool(payload["adaptive_tactics"])
+        if payload.get("reply_length") in REPLY_LENGTHS:
+            self.reply_length = str(payload["reply_length"])
         model = payload.get("model")
         if model in LOCAL_MODELS:
             self.model = model

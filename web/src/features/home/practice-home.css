@@ -593,6 +593,15 @@
 .drill-plan-skeleton i { width: 76%; height: 10px; }
 .drill-plan-skeleton i:last-child { width: 58%; }
 
+/* The record list arrives after the first paint: a skeleton is honest, a zero
+   count is a claim the learner has not earned yet. */
+.fixture-count-skeleton { display: block; width: 34px; height: 22px; background: #dce1dc; border-radius: 2px; }
+.programme-recent-row.is-skeleton { display: grid; grid-template-columns: 90px minmax(0, 1fr) 70px; align-items: center; gap: 14px; padding: 14px 0; cursor: default; }
+.programme-recent-row.is-skeleton i { display: block; height: 10px; background: #dce1dc; border-radius: 2px; }
+.programme-recent-row.is-skeleton i:first-child { width: 84px; }
+.programme-recent-row.is-skeleton i:nth-child(2) { width: 68%; }
+.programme-recent-row.is-skeleton i:last-child { width: 58px; justify-self: end; }
+
 .motion-positions {
   margin-top: 18px;
   padding-top: 14px;

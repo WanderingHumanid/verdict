@@ -1,7 +1,7 @@
 from pydantic import ValidationError
 
 from .agents.conversation import build_context
-from .agents.response_limits import REPLY_LENGTH_LIMITS
+from .agents.response_limits import MAX_REPLY_WORDS, REPLY_LENGTH_LIMITS
 from .schemas import DebateRequest, PracticePreferences
 
 PERSONAS = {
@@ -160,17 +160,19 @@ def build_messages(request: DebateRequest) -> list[dict[str, str]]:
             "Address the learner's latest point directly. Do not invent quotations, studies, or "
             "statistics.",
             f"Keep the reply lively, respectful, and under "
-            f"{REPLY_LENGTH_LIMITS[request.reply_length]} words. End with one pointed question.",
+            f"{REPLY_LENGTH_LIMITS.get(request.reply_length, MAX_REPLY_WORDS)} words. "
+            "End with one pointed question.",
             "Reply only with what you would say in the debate. Do not add role labels or analysis "
             "headings.",
         ]
     )
-    if request.reply_length == "voice":
+    if request.spoken:
         # Spoken turns: the ear, not the page. No headings, no lists, no stage directions.
+        spoken_limit = REPLY_LENGTH_LIMITS.get(request.reply_length, MAX_REPLY_WORDS)
         lines.append(
             "This reply is spoken aloud in a live voice debate. Write for the ear: contractions, "
             "spoken rhythm, short clauses, no lists, no markdown, and no stage directions. "
-            f"Say two or three sentences and at most {REPLY_LENGTH_LIMITS['voice']} words, "
+            f"Say two or three sentences and at most {spoken_limit} words, "
             "then one sharp question."
         )
     system_prompt = "\n".join(lines)

@@ -19,6 +19,20 @@ export function oneDecimal(value: number) {
   return Math.round(value * 10) / 10;
 }
 
+/**
+ * An ordinal with its suffix: 1st, 2nd, 3rd, 4th, 11th, 21st.
+ *
+ * The teens are the exception every implementation forgets: 11th, 12th and
+ * 13th take "th" even though they end in 1, 2 and 3.
+ */
+export function formatOrdinal(value: number) {
+  const tail = value % 100;
+  const suffix = tail >= 11 && tail <= 13
+    ? "th"
+    : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[value % 10] ?? "th";
+  return `${value}${suffix}`;
+}
+
 /** A local calendar day key. UTC would shift a late-evening round to yesterday. */
 export function localDayKey(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);

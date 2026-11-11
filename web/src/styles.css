@@ -303,6 +303,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .setup-submit { min-width: 205px; }
 .setup-submit:only-child { margin-inline-start: auto; }
 .setup-submit-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 10px; }
+/* An unfinished round is the learner's work: ask before discarding it. */
+.setup-conflict { margin-top: 16px; padding: 18px; border: 1px solid #8d4035; background: #fbf1e6; }
+.setup-conflict h2 { margin: 0 0 8px; color: #29251f; font: 500 20px/1.2 var(--serif); }
+.setup-conflict p { margin: 0 0 14px; color: #514a40; font-size: 12.5px; line-height: 1.6; }
+.setup-conflict-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .setup-submit-actions .setup-submit { min-width: 170px; }
 .fixture-next { min-height: 48px; margin-top: 18px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
 .fixture-next:disabled { opacity: .45; cursor: not-allowed; }
@@ -475,6 +480,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .verdict-page { min-height: 100vh; padding: 0 40px; color: var(--ink); background: var(--paper); }
 .verdict-header { height: 66px; margin: 0 -40px; padding: 0 40px; display: flex; align-items: center; justify-content: space-between; gap: 14px; color: var(--paper-light); background: var(--stage); }
 .verdict-header > span, .verdict-footer { color: #d0c8b9; font: 9px var(--mono); letter-spacing: .09em; }
+.verdict-back-to-archive { margin-left: auto; min-height: 38px; padding: 0 13px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid rgba(255, 250, 240, .32); color: var(--paper-light); background: transparent; font: 9px var(--mono); letter-spacing: .07em; cursor: pointer; }
+.verdict-back-to-archive:hover { background: rgba(255, 250, 240, .12); }
 .verdict-content { width: min(100%, 980px); min-height: calc(100vh - 114px); margin: auto; padding: 44px 0 48px; }
 .verdict-overline { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: #5c554b; font: 8px var(--mono); letter-spacing: .12em; }
 .verdict-overline-context { margin-left: auto; opacity: .72; }

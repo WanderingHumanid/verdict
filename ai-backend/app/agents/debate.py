@@ -116,7 +116,21 @@ def _to_request(state: DebateState) -> DebateRequest:
         preferences=state.get("preferences"),
         adaptive_tactics=state.get("adaptive_tactics", True),
         reply_length=state.get("reply_length", "standard"),
+        # A spoken round writes for the ear; the length still comes from the
+        # learner's own setting.
+        spoken=bool(state.get("voice", False)),
     )
+
+
+def _token_limit(request: DebateRequest) -> int:
+    """How many tokens the model may spend on one reply.
+
+    A short reply costs less and arrives sooner; a spoken reply is capped
+    harder because it has to be heard in one go.
+    """
+    if request.spoken:
+        return 160 if request.reply_length == "concise" else 220
+    return 160 if request.reply_length == "concise" else 240
 
 
 def check_reply(reply: str, topic: str) -> str | None:
@@ -272,7 +286,7 @@ async def planner_node(state: DebateState) -> DebateState:
 async def draft_node(state: DebateState) -> DebateState:
     """Draft one in-persona turn, briefed by memory and planner."""
     request = _to_request(state)
-    token_limit = {"concise": 160, "voice": 130}.get(request.reply_length, 240)
+    token_limit = _token_limit(request)
     reply = await chat(_briefed_messages(state, request), temperature=0.75, num_predict=token_limit)
     reply = strip_markers(reply)
     return {"draft": reply, "reply": reply}
@@ -447,7 +461,7 @@ async def respond_stream(
     assembled: list[str] = []
     messages = _briefed_messages(state, request)
     scrubber = MarkerStream()
-    token_limit = {"concise": 160, "voice": 130}.get(request.reply_length, 240)
+    token_limit = _token_limit(request)
     private_context = _private_context(state, history)
     prefetched_sentence: str | None = None
     draft_started = perf_counter()
@@ -471,7 +485,7 @@ async def respond_stream(
     draft_ms = round((perf_counter() - draft_started) * 1000)
 
     draft = "".join(assembled)
-    word_limit = REPLY_LENGTH_LIMITS[request.reply_length]
+    word_limit = REPLY_LENGTH_LIMITS.get(request.reply_length, MAX_REPLY_WORDS)
     review_started = perf_counter()
     problems = inspect_reply(
         draft,

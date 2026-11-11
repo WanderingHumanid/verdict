@@ -197,6 +197,35 @@ test("the room opens without waiting for the archive write", async ({ page }) =>
   await expect(page.getByText(OPPONENT_REPLY).first()).toBeVisible();
 });
 
+test("skipping the closing take once makes the next round a single click", async ({ page }) => {
+  await mockDebateApi(page);
+  await page.route("**/api/debate/analyze/stream", (route) =>
+    route.fulfill({ status: 503, json: { detail: "Analysis is outside this rehearsal test." } }),
+  );
+  await startRehearsal(page);
+  await submitCase(page, "Schools should ban phones because attention improves in class.");
+
+  await page.getByRole("button", { name: "Finish & review" }).click();
+  await page.getByRole("button", { name: /Tap again to finish/ }).click();
+  await expect(page.getByRole("heading", { name: /closes the round/i })).toBeVisible();
+  await page.getByRole("button", { name: "Skip the take" }).click();
+  await page.getByRole("button", { name: /Skip — see my scores/ }).click();
+  await expect(page.getByText(/DEBATE REVIEW — COMPLETED/)).toBeVisible();
+
+  // The second round in the same session skips in one click: the choice is
+  // remembered, and the gate says so.
+  await page.getByRole("button", { name: "Verdict home" }).click();
+  await expect(page.getByRole("button", { name: "Set up debate" }).first()).toBeVisible();
+  await startRehearsal(page);
+  await submitCase(page, "Schools should ban phones because attention improves in class.");
+  await page.getByRole("button", { name: "Finish & review" }).click();
+  await page.getByRole("button", { name: /Tap again to finish/ }).click();
+  await expect(page.getByRole("heading", { name: /closes the round/i })).toBeVisible();
+  await expect(page.getByText(/You chose to skip in this session/)).toBeVisible();
+  await page.getByRole("button", { name: "Skip the take" }).click();
+  await expect(page.getByText(/DEBATE REVIEW — COMPLETED/)).toBeVisible();
+});
+
 test("a signed-in learner can press two follow-ups, then resume the transcript", async ({ page }) => {
   await mockDebateApi(page);
   await startRehearsal(page);
@@ -219,7 +248,8 @@ test("a signed-in learner can press two follow-ups, then resume the transcript",
   await page.getByRole("button", { name: "Resume rehearsal" }).click();
   await expect(page.getByText("FOLLOW-UP 2 OF 2")).toBeVisible();
   await expect(page.getByText("YOUR CASE", { exact: true })).toBeVisible();
-  await expect(page.getByText(`${FOLLOW_UP} (2)`)).toBeVisible();
+  // The transcript line, not the screen-reader announcement of the same turn.
+  await expect(page.getByText(`${FOLLOW_UP} (2)`, { exact: true })).toBeVisible();
 });
 
 test("a follow-up the coach cannot extend is disabled after the attempt", async ({ page }) => {
