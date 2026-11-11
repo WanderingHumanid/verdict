@@ -7,6 +7,11 @@ import { useReducedMotion } from "framer-motion";
  * animations run in JavaScript and ignore CSS entirely. A learner who asked
  * the operating system for less motion still got every slide and fade, so the
  * animations are gated here instead.
+ *
+ * The app is also wrapped in a `MotionConfig reducedMotion="user"`, which
+ * covers every other component. This hook is for the app shell's own
+ * transitions, because Framer still renders the initial offset for a single
+ * frame before it drops the animation.
  */
 export function useCalmMotion() {
   const reduced = useReducedMotion();

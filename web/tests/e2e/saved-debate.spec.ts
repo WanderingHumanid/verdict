@@ -133,6 +133,43 @@ test("an earlier review stays readable and is marked as covering the earlier tur
   await expect(page.getByText(/covers the turns as they were saved/i)).toBeVisible();
 });
 
+test("a learner who asked for less motion gets less motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const streamRequests: string[] = [];
+  await seedSignedIn(page);
+  await mockSupabase(page, streamRequests);
+  await mockHealth(page);
+
+  await goToAccount(page);
+  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.locator(".archive-row").filter({ hasText: TOPIC }).first().click();
+
+  // Sample every frame of the transition as it happens, because the page
+  // settles back to no transform once the movement is over.
+  await page.evaluate(() => {
+    const samples: string[] = [];
+    (window as unknown as { __motionSamples: string[] }).__motionSamples = samples;
+    let frames = 0;
+    const tick = () => {
+      const section = document.querySelector(".verdict-page");
+      if (section) samples.push(window.getComputedStyle(section).transform);
+      frames += 1;
+      if (frames < 40) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.getByRole("button", { name: /View full verdict/ }).click();
+  await expect(page.getByText(/DEBATE REVIEW/)).toBeVisible();
+  await page.waitForTimeout(700);
+
+  const samples = await page.evaluate(() => (window as unknown as { __motionSamples: string[] }).__motionSamples);
+  expect(samples.length).toBeGreaterThan(0);
+  // Framer reads the system setting through the app's MotionConfig, so the
+  // page never slides for a learner who asked for no motion.
+  const moved = samples.filter((transform) => transform !== "none" && transform !== "matrix(1, 0, 0, 1, 0, 0)");
+  expect(moved).toEqual([]);
+});
+
 test("a printed report carries a header and opens its collapsed sections", async ({ page }) => {
   const streamRequests: string[] = [];
   await seedSignedIn(page);

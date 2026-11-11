@@ -49,9 +49,9 @@ import { MarkdownText } from "./components/Markdown";
 import type { PresentationResult } from "./services/presentation-api";
 import { reviewDeliveryTake, type DeliveryTake } from "./services/presentation-records";
 import { stripControlMarkers } from "./utils/text";
-import { useCalmMessageMotion, useCalmMotion } from "./utils/motion";
 import { useCommittedAnnouncement } from "./utils/announcement";
 import { usePrintableDetails } from "./utils/print";
+import { useCalmMessageMotion, useCalmMotion } from "./utils/motion";
 import { formatOrdinal } from "./utils/practice";
 import { PracticeHeader, PracticeHome, PublicWelcome } from "./features/home/PracticeHome";
 import "./features/voice/voice.css";
@@ -93,6 +93,7 @@ class VoiceRoomBoundary extends Component<{ onClose: () => void; children: React
 }
 
 type View = "landing" | "setup" | "arena" | "verdict" | "auth" | "account" | "settings" | "present" | "onboarding" | "home";
+
 
 function formatTime(seconds: number) {
   const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
@@ -416,12 +417,11 @@ function VerdictLoadingPreview() {
 
 export default function App() {
   const { session, user, signOut, loading: authLoading } = useAuth();
-  // Framer's animations ignore `prefers-reduced-motion`, so the page
-  // transition is gated here instead.
-  const pageMotion = useCalmMotion();
-  const messageMotion = useCalmMessageMotion();
   // A printed report opens its own collapsed sections.
   usePrintableDetails();
+  // The page and message transitions, gated on the learner's motion setting.
+  const pageMotion = useCalmMotion();
+  const messageMotion = useCalmMessageMotion();
   const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(PENDING_SETTINGS_KEY));
   const [authCallbackPending, setAuthCallbackPending] = useState(() => isSupabaseAuthCallback());
   const [authRecoveryFlow, setAuthRecoveryFlow] = useState(() => isPasswordRecoveryCallback());
