@@ -110,6 +110,14 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "archive", label: "Archive" },
 ];
 
+/** What the printed sheet calls itself, so a page on paper has a title. */
+const PRINTER_TITLES: Record<TabKey, string> = {
+  progress: "Progress report",
+  plan: "Practice plan",
+  settings: "Practice settings",
+  archive: "Debate archive",
+};
+
 const DIMENSION_LABELS: Record<string, string> = {
   argument: "Argument",
   evidence: "Evidence",
@@ -571,19 +579,22 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           }
         }),
       );
-      const overalls: number[] = [];
+      const argumentOnly: number[] = [];
       const dimSums: Record<string, { total: number; count: number }> = {};
       for (const { analysis } of withAnalysis) {
         const ratings = analysis?.ratings;
         if (!ratings) continue;
-        // The dashboard judge uses only these three rubric dimensions when no turns or delivery are supplied.
+        // The scorecard's argument dimension: the mean of clarity, relevance
+        // and persuasiveness, exactly as the judge computes it. The average
+        // shown here is that same number, so a learner's headline and their
+        // dimension rows cannot disagree.
         const argument = oneDecimal((ratings.clarity.score + ratings.relevance.score + ratings.persuasiveness.score) / 3);
         const dimensions = [
           { key: "argument", score: argument },
           { key: "evidence", score: ratings.evidence_strength.score },
           { key: "logical", score: ratings.logical_consistency.score },
         ];
-        overalls.push(oneDecimal((argument * 30 + ratings.evidence_strength.score * 20 + ratings.logical_consistency.score * 20) / 70));
+        argumentOnly.push(argument);
         for (const dim of dimensions) {
           dimSums[dim.key] = dimSums[dim.key] ?? { total: 0, count: 0 };
           dimSums[dim.key].total += dim.score;
@@ -610,12 +621,13 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         avgOverall = Math.round(group.reduce((sum, score) => sum + score.overall, 0) / group.length * 20);
         avgOverallMax = 100;
         avgOverallScope = `${newest.scored.length} of 5 dimensions · ${group.length} ${group.length === 1 ? "round" : "rounds"}`;
-      } else if (overalls.length > 0) {
-        // No verdict was saved yet, so this is the rubric average, out of 5 —
-        // a different scale from a weighted verdict, which is why it is named.
-        avgOverall = oneDecimal(overalls.reduce((sum, value) => sum + value, 0) / overalls.length);
+      } else if (argumentOnly.length > 0) {
+        // No verdict was saved yet, so this is the argument dimension only —
+        // the scorecard's own argument number, averaged, out of 5. It is
+        // named as such because it is not a weighted score.
+        avgOverall = oneDecimal(argumentOnly.reduce((sum, value) => sum + value, 0) / argumentOnly.length);
         avgOverallMax = 5;
-        avgOverallScope = "rubric average · no saved verdict yet";
+        avgOverallScope = `argument only · ${argumentOnly.length} ${argumentOnly.length === 1 ? "round" : "rounds"}`;
       }
       // Pace is measured directly from the transcript, so it is reported;
       // filler counts under-report because the transcriber drops many "um"s,
@@ -799,6 +811,11 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
   return (
     <main className={`account-page${newTheme ? " account-page-new" : ""}`}>
+      {/* The print header: a printed sheet must say what it is and whose it is. */}
+      <div className="account-print-header">
+        <b>VERDICT</b>
+        <span>{PRINTER_TITLES[tab] ?? "Practice report"} · {user?.email ?? "Learner account"}</span>
+      </div>
       <header className="account-head">
         <div className="account-head-copy">
           <h1>{newTheme ? "Your progress, in focus." : <>Your practice, <em>kept in reach.</em></>}</h1>
@@ -901,12 +918,13 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                         onClick={() => void toggleDrill(index)}
                         disabled={!storedPlan.id || drillBusy !== null}
                         aria-pressed={done}
+                        aria-describedby={!storedPlan.id ? `plan-drill-locked-${index}` : undefined}
                         title={!storedPlan.id ? undefined : done ? "Mark this drill as not done" : "Mark this drill done"}
                       >
                         {drillBusy === index ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />}
                         {done ? "Done" : "Mark done"}
                       </button>
-                      {!storedPlan.id && <p className="plan-drill-locked">Rebuild this plan to save it, then drill progress can be tracked.</p>}
+                      {!storedPlan.id && <p className="plan-drill-locked" id={`plan-drill-locked-${index}`}>Rebuild this plan to save it, then drill progress can be tracked.</p>}
                     </article>
                   );
                 })}

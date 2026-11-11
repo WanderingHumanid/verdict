@@ -168,6 +168,35 @@ async function submitCase(page: Page, text: string) {
   await expect(page.getByText("YOUR CASE", { exact: true }).first()).toBeVisible();
 }
 
+test("the room opens without waiting for the archive write", async ({ page }) => {
+  await mockDebateApi(page);
+  // The archive row is written in the background now, so a slow or hung
+  // write must not hold the learner at the setup screen.
+  await page.route("**/rest/v1/debate_sessions*", async (route) => {
+    if (route.request().method() !== "POST") {
+      return route.fulfill({ json: [] });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
+    return route.fulfill({ status: 201, json: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } });
+  });
+
+  await openSetup(page);
+  for (const heading of ["Your motion", "Choose your side.", "Your opponent", "Set the round."]) {
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    if (heading !== "Set the round.") {
+      await page.getByRole("button", { name: "Continue" }).click();
+    }
+  }
+  await page.getByRole("button", { name: "Start rehearsal" }).click();
+
+  // The learner is in the room while the archive write is still hanging.
+  await expect(page.getByText("LIVE REHEARSAL")).toBeVisible();
+  await expect(page.getByText("THE DEBATE")).toBeVisible();
+  // The room is usable: a case can be argued straight away.
+  await submitCase(page, "Schools should ban phones because attention improves in class.");
+  await expect(page.getByText(OPPONENT_REPLY).first()).toBeVisible();
+});
+
 test("a signed-in learner can press two follow-ups, then resume the transcript", async ({ page }) => {
   await mockDebateApi(page);
   await startRehearsal(page);

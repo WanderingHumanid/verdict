@@ -315,13 +315,31 @@
   .app-settings-foot .button { width: 100%; }
 }
 
+/* The print header only exists on paper. */
+.account-print-header { display: none; }
+
 @media print {
   /* Every surface that marks itself unprintable now actually hides. */
   .no-print { display: none !important; }
-  .account-head-actions, .account-tabs, .progress-actions, .plan-actions, .verdict-actions, .site-header, .archive-rail, .archive-more { display: none !important; }
-  .account-page { width: 100%; }
-  /* A printed report is read on paper: keep sections whole across pages. */
-  .analysis-rating, .judge-card, .plan-drill, .plan-week, .plan-spot { break-inside: avoid; }
+  .account-head-actions, .account-tabs, .progress-actions, .plan-actions, .verdict-actions, .site-header, .archive-rail, .archive-more, .programme-header, .account-print-hide { display: none !important; }
+  .account-page { width: 100%; max-width: none; padding: 0; }
+
+  /* A printed page is read on paper: the navigation and the actions are
+     noise, and the report has to open its own sections. */
+  .disclosure > summary { break-after: avoid; }
+  .disclosure[open] > summary { list-style: none; }
+  .disclosure::details-content { content-visibility: visible; }
+  details.disclosure > *:not(summary) { display: block !important; }
+
+  /* A page header, so a printed sheet says what it is. */
+  .account-print-header { display: flex !important; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 8px; margin-bottom: 18px; border-bottom: 1px solid #c7baa4; }
+  .account-print-header > b { font: 700 15px var(--display, "Arial Narrow", sans-serif); letter-spacing: .04em; }
+  .account-print-header > span { color: #5a5349; font: 9px var(--mono); letter-spacing: .07em; }
+
+  /* Keep the pieces of a scorecard whole across pages. */
+  .analysis-rating, .judge-card, .plan-drill, .plan-week, .plan-spot, .score-bar, .verdict-stats, .progress-stats, .analysis-line-chart, .archive-analysis { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+  .account-section { break-before: auto; }
 }
 
 .archive-metric-note { color: #5b5348; font: 10px/1.55 var(--serif); }

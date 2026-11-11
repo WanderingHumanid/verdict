@@ -875,3 +875,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (max-width: 480px) {
   .scoring-run button { width: 100%; margin-left: 0; }
 }
+
+/* The whole app failed to render — a stale chunk or a broken build. */
+.app-fatal { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--paper, #f4f0e6); }
+.app-fatal-card { width: min(100%, 520px); padding: 32px; border: 1px solid #c7baa4; background: var(--paper-light, #fbf7ee); }
+.app-fatal-card > span { color: #6b4d1c; font: 9px var(--mono); letter-spacing: .14em; }
+.app-fatal-card h1 { margin: 12px 0 10px; color: var(--ink, #29251f); font: 600 26px/1.15 var(--display, "Arial Narrow", sans-serif); }
+.app-fatal-card p { margin: 0 0 12px; color: #514a40; font: 13px/1.6 var(--serif, serif); }
+.app-fatal-detail { padding: 10px 12px; border-left: 2px solid #8d4035; background: #f3e7d0; font: 11px/1.5 var(--mono) !important; overflow-wrap: anywhere; }
+.app-fatal-actions { margin-top: 18px; display: flex; gap: 10px; }

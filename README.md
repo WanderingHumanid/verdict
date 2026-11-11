@@ -141,7 +141,7 @@ The language model only ever receives text through the API. The browser never ta
 - **Tasks**
   - [x] Implement the presentation analysis engine: transcript-based pace, fillers, pauses, and drills. **No confidence, engagement, or prosody scoring**, and no slides or video.
   - [x] Add reports and visualization modules. **CSV and browser print only; no native PDF or Excel export.**
-  - [x] Implement testing and validations: 428 backend tests and 29 Playwright tests (all passing in a clean run), plus a GitHub Actions workflow for ruff, pytest, the fallacy-set check, the typecheck, the build, and Playwright. The workflow has not yet run on a GitHub runner.
+  - [x] Implement testing and validations: 428 backend tests and 30 Playwright tests (all passing in a clean run), plus a GitHub Actions workflow for ruff, pytest, the fallacy-set check, the typecheck, the build, and Playwright. The workflow has not yet run on a GitHub runner.
   - [ ] Deploy the platform to a public host. Dockerfiles, compose, a Render blueprint, and hosted-provider routing exist, but nothing is deployed and there is no monitoring.
   - [x] Prepare final documentation and presentation. Documentation, the milestone audit, and a recorded walkthrough are in the repository; **no slide deck is included**.
 - **Outcomes**

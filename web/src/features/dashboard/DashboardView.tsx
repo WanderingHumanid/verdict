@@ -232,18 +232,22 @@ function buildTally(records: DebateRecord[], analyses: (AnalysisReport | null)[]
   for (const analysis of analyses) {
     const ratings = analysis?.ratings;
     if (!ratings) continue;
-    let sum = 0;
-    let count = 0;
     for (const key of CRITERIA) {
       const score = ratings[key]?.score;
       if (typeof score !== "number") continue;
       totals[key] = totals[key] ?? { sum: 0, count: 0 };
       totals[key].sum += score;
       totals[key].count += 1;
-      sum += score;
-      count += 1;
     }
-    if (count > 0) sessionScores.push(sum / count);
+    // The scorecard's argument dimension: the mean of clarity, relevance and
+    // persuasiveness, exactly as the judge computes it. An average over every
+    // criterion would be a different number wearing the same label.
+    const argumentParts = (["clarity", "relevance", "persuasiveness"] as const)
+      .map((key) => ratings[key]?.score)
+      .filter((value): value is number => typeof value === "number");
+    if (argumentParts.length === 3) {
+      sessionScores.push(argumentParts.reduce((sum, score) => sum + score, 0) / 3);
+    }
   }
 
   const weakest = Object.entries(totals)
@@ -844,9 +848,9 @@ export function DashboardView({
               <div><span>RECENT ROUNDS</span><b>{tally.sessions}</b><small>{tally.completed} completed</small></div>
               <div><span>STREAK</span><b>{tally.streak}<small className="unit">d</small></b><small>{tally.thisWeek} this week</small></div>
               <div>
-                <span>RECENT ARGUMENT AVG</span>
+                <span>ARGUMENT AVG</span>
                 <b>{tally.avgArgument !== null ? tally.avgArgument.toFixed(1) : "—"}<small className="unit">/5</small></b>
-                <small>{tally.avgArgument !== null ? "across up to 6 reviews" : "needs one review"}</small>
+                <small>{tally.avgArgument !== null ? "argument dimension, up to 6 reviews" : "needs one review"}</small>
               </div>
               <div>
                 <span>DELIVERY TAKES</span>

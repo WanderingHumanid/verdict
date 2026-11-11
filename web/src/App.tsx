@@ -1055,7 +1055,7 @@ export default function App() {
     });
   }, [messages, recordId]);
 
-  async function startSession(prefill?: {
+  function startSession(prefill?: {
     topic: string;
     position: "for" | "against";
     persona: PersonaKey;
@@ -1123,7 +1123,6 @@ export default function App() {
     setRoundElapsedSeconds(0);
     roundEndedAtRef.current = 0;
     savedTurnIds.current = new Set();
-    let nextRecordId: string | null = null;
     memoryRef.current = [];
     memoryLoadedRef.current = false;
     if (user && supabaseConfigured) {
@@ -1133,27 +1132,29 @@ export default function App() {
           persona: prefill?.persona ?? persona,
           difficulty: prefill?.difficulty ?? difficulty,
         };
-      if (openVoiceAfterStart) {
-        void createDebateRecord(recordInput, chosenDuration)
-          .then((id) => setRecordId(id))
-          .catch(() => setRecordNotice("Voice debate is running, but this session could not be saved to your account."));
-      } else {
-        try {
-          nextRecordId = await createDebateRecord(recordInput, chosenDuration);
-        } catch {
+      // The room opens immediately. The archive row and the practice history
+      // are written in the background: a learner reading the motion should
+      // never wait on a network round trip, and a typed round is no slower
+      // to enter than a spoken one.
+      void createDebateRecord(recordInput, chosenDuration)
+        .then((id) => setRecordId(id))
+        .catch(() => {
           setRecordNotice("The debate can continue, but this session could not be saved to your account. Check your Supabase setup.");
-        }
-      }
-      if (!openVoiceAfterStart && loadApplicationSettings(user.id).usePracticeHistory) {
-        try {
-          memoryRef.current = await loadSessionDigests(12);
-        } catch {
-          memoryRef.current = [];
-        }
+        });
+      if (loadApplicationSettings(user.id).usePracticeHistory) {
+        void loadSessionDigests(12)
+          .then((digests) => {
+            memoryRef.current = digests;
+            memoryLoadedRef.current = true;
+          })
+          .catch(() => {
+            memoryRef.current = [];
+            memoryLoadedRef.current = true;
+          });
+      } else {
         memoryLoadedRef.current = true;
       }
     }
-    if (!openVoiceAfterStart) setRecordId(nextRecordId);
     setSessionId((current) => current + 1);
     const recent = chosenTopic.slice(0, 240);
     if (recent) {
@@ -2116,7 +2117,7 @@ export default function App() {
                         onResume: () => resumeSnapshot(savedSnapshot),
                         onDiscard: clearSnapshot,
                       } : null}
-                      onLaunch={(prefill) => void startSession(prefill)}
+                      onLaunch={(prefill) => startSession(prefill)}
                       onNavigate={(next) => {
                         if (next === "account") setAccountFocusId(null);
                         setView(next);
@@ -2336,10 +2337,10 @@ export default function App() {
               {setupStep > 1 && <button className="fixture-back" type="button" onClick={() => { setSetupStep((step) => (step - 1) as 1 | 2 | 3 | 4); window.scrollTo(0, 0); }}><ArrowLeft size={18} />Back</button>}
               {setupStep < 4 && <button className="button button-dark setup-submit" type="button" disabled={setupStep === 1 && !activeTopic.trim()} onClick={() => { setSetupStep((step) => (step + 1) as 1 | 2 | 3 | 4); window.scrollTo(0, 0); }}>Continue <ArrowRight size={17} /></button>}
               {setupStep === 4 && <div className="setup-submit-actions">
-                <button className="button button-light setup-submit setup-submit-voice" type="button" onClick={() => void startSession(undefined, true)} disabled={!activeTopic.trim() || startingSession}>
+                <button className="button button-light setup-submit setup-submit-voice" type="button" onClick={() => startSession(undefined, true)} disabled={!activeTopic.trim() || startingSession}>
                   {startingSession ? "Setting up..." : "Start with voice"} {!startingSession && <Mic size={16} />}
                 </button>
-                <button className="button button-dark setup-submit" type="button" onClick={() => void startSession()} disabled={!activeTopic.trim() || startingSession}>
+                <button className="button button-dark setup-submit" type="button" onClick={() => startSession()} disabled={!activeTopic.trim() || startingSession}>
                   {startingSession ? "Setting up..." : "Start rehearsal"} {!startingSession && <ArrowRight size={17} />}
                 </button>
               </div>}
@@ -2562,8 +2563,8 @@ export default function App() {
                     disabled={streaming || (secondsLeft === 0 && !graceTurn)}
                   />
                   {challengeError && <div className="inline-notice" role="status">{challengeError}</div>}
-                  {challengeHint && <p className="composer-hint" role="status">{challengeHint}</p>}
-                  {modelOffline && <p className="composer-hint is-blocking" role="status">{modelStatus.hint ?? "The practice model is not running."} Nothing is lost — start the model, then make your case.</p>}
+                  {challengeHint && <p className="composer-hint" id="composer-challenge-hint" role="status">{challengeHint}</p>}
+                  {modelOffline && <p className="composer-hint is-blocking" id="composer-model-hint" role="status">{modelStatus.hint ?? "The practice model is not running."} Nothing is lost — start the model, then make your case.</p>}
                   <div className="composer-bottom">
                     <span>One claim at a time — aim for 1–2 sentences. Enter sends · Shift + Enter adds a line.</span>
                     <button
@@ -2578,6 +2579,9 @@ export default function App() {
                         challengeDone ||
                         secondsLeft === 0
                       }
+                      // The reason a control is locked is visible text, and the
+                      // button points at it so a screen reader reads it too.
+                      aria-describedby={challengeHint ? "composer-challenge-hint" : undefined}
                       title={challengeHint ?? "Ask the coach to press your latest point"}
                     >
                       {challenging ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={14} />}
@@ -2591,7 +2595,12 @@ export default function App() {
                               : "Ask a follow-up"}
                       </span>
                     </button>
-                    <button className="send-button" disabled={!draft.trim() || streaming || modelOffline || (secondsLeft === 0 && !graceTurn)} type="submit">
+                    <button
+                      className="send-button"
+                      disabled={!draft.trim() || streaming || modelOffline || (secondsLeft === 0 && !graceTurn)}
+                      type="submit"
+                      aria-describedby={modelOffline ? "composer-model-hint" : undefined}
+                    >
                       {streaming ? <LoaderCircle size={16} className="spin" /> : <Send size={15} />}
                       <span>{streaming ? "Drafting and reviewing" : modelOffline ? "Model offline" : "Make your case"}</span>
                     </button>
