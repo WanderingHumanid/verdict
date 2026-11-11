@@ -246,6 +246,7 @@
 .plan-drill-done.is-done { border-color: #45695e; color: #2f5448; background: #e4ede6; }
 .plan-drill-done:disabled { cursor: not-allowed; opacity: .6; }
 .plan-drill-done:focus-visible { outline: 2px solid var(--cue); outline-offset: 2px; }
+.plan-drill-locked { margin-top: 6px; color: #6d655a; font-size: 11px; line-height: 1.45; }
 .plan-weeks { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .plan-week { padding: 11px 13px; display: grid; gap: 6px; border-top: 3px solid #45695e; background: #eef1ea; }
 .plan-week b { font: 8px var(--mono); letter-spacing: .07em; color: #3f594f; }
@@ -319,11 +320,11 @@
   .no-print { display: none !important; }
   .account-head-actions, .account-tabs, .progress-actions, .plan-actions, .verdict-actions, .site-header, .archive-rail, .archive-more { display: none !important; }
   .account-page { width: 100%; }
-  /* A printed report is read on paper: open the collapsed sections. */
-  .disclosure[open] > summary { list-style: none; }
-  .disclosure > summary { break-after: avoid; }
-  .analysis-rating, .judge-card, .plan-drill, .plan-week { break-inside: avoid; }
+  /* A printed report is read on paper: keep sections whole across pages. */
+  .analysis-rating, .judge-card, .plan-drill, .plan-week, .plan-spot { break-inside: avoid; }
 }
+
+.archive-metric-note { color: #5b5348; font: 10px/1.55 var(--serif); }
 
 /* Recent solo delivery takes surfaced with the analysis view. */
 .analysis-delivery { margin-top: 16px; padding: 16px; border: 1px solid #c9bda9; background: var(--paper-light); }

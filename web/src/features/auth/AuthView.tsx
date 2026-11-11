@@ -375,7 +375,7 @@ export function AuthView({
                 transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                 style={{ overflow: "hidden" }}
               >
-                <button className="auth-guest-link" type="button" onClick={() => void sendReset()} disabled={submitting}>
+                <button className="auth-text-link" type="button" onClick={() => void sendReset()} disabled={submitting}>
                   Forgot your password? Send a reset link
                 </button>
               </motion.div>

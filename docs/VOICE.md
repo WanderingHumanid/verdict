@@ -123,9 +123,8 @@ Two things the socket checks before it will talk:
   the app from another port or host — or from a device on the LAN — add that
   exact origin.
 - **Auth.** The socket authenticates with the session token in its first JSON frame,
-  because a WebSocket cannot send an `Authorization` header. With
-  `REQUIRE_AUTH=true` (the default in a local `.env`) a request without a valid
-  token gets close code 4401, and the room reports the sign-in requirement.
+  because a WebSocket cannot send an `Authorization` header. A request without a
+  valid token gets close code 4401, and the room reports the sign-in requirement.
 
 `VITE_API_BASE_URL` may stay blank: the client then resolves `/ws/voice`
 against the page, which is what makes the Vite proxy work. Set it only when the
@@ -333,8 +332,7 @@ transcript was not already part of the report.
 The browser uses two presentation calls for this flow: `/api/presentation/transcribe`
 returns the transcript and measured signals without a model call, then
 `/api/presentation/coach` receives those segments and signals as JSON and writes
-the delivery drills. The audio is uploaded once. `/api/presentation/analyze`
-remains the one-call path used by standalone delivery practice.
+the delivery drills. The audio is uploaded once.
 
 Skipping a take does not produce a smaller score on the same scale: the
 remaining weights are renormalized to 100%, so a round with no delivery and no
@@ -408,7 +406,7 @@ The room reports the socket's close code, so the failure is never a mystery:
 
 | What you see | What it means |
 | --- | --- |
-| "Voice needs a signed-in account" (4401) | the socket had no valid session token; sign in. `REQUIRE_AUTH=false` only changes API authentication for isolated local development and does not unlock the browser practice routes. |
+| "Voice needs a signed-in account" (4401) | the socket had no valid session token; sign in. The API and the browser both require a signed-in learner. |
 | "The API refused this page's origin" (4403) | add the page's exact origin to `WEB_ORIGIN` and restart the API |
 | "Account token verification is temporarily unavailable" (4503) | the API could not reach its configured Supabase key service; restore that connection and reconnect |
 | "The voice service failed while opening the room" (1011) | inspect the API log for the startup or turn error, then reconnect |
@@ -438,7 +436,7 @@ intact.
 - **The opener is one clip per turn.** If synthesis of the first sentence takes
   longer than the opener, there is a silent gap after it. Nothing loops the
   opener on purpose.
-- **Voice needs a signed-in session** in the browser app. The backend also requires a valid Supabase token by default; setting `REQUIRE_AUTH=false` for local API development does not remove the browser sign-in gate.
+- **Voice needs a signed-in session** in the browser app. The backend also requires a valid Supabase token on every route.
 - **Safari/Firefox are untested.** Chromium is the target; the AudioContext and
   ScriptProcessor paths are standard but not exercised elsewhere.
 - **Round format (P4) is not implemented.** The clock pauses while the opponent

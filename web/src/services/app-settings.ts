@@ -42,6 +42,14 @@ const DEFAULT_SETTINGS: ApplicationSettings = {
   model: DEFAULT_LOCAL_MODEL,
 };
 
+/**
+ * Settings cached before a sign-in resolves.
+ *
+ * Practice is signed in only, so this key never represents a guest learner: it
+ * holds the defaults the shell renders for the moment before the session loads.
+ */
+export const PENDING_SETTINGS_KEY = "pending-session";
+
 const settingsKey = (userId: string) => `verdict-app-settings-v1-${userId}`;
 const memoryCache = new Map<string, ApplicationSettings>();
 

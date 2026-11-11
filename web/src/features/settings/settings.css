@@ -56,9 +56,7 @@
 .settings-account-actions button:hover, .settings-inline-action:hover { color: var(--paper-light); background: var(--stage); }
 .settings-account-actions button:focus-visible, .settings-inline-action:focus-visible { outline: 2px solid var(--cue); outline-offset: 2px; }
 .settings-account-actions button:disabled { cursor: wait; opacity: .6; }
-.settings-guest-prompt { min-height: 84px; padding: 14px 0; display: flex; align-items: center; justify-content: space-between; gap: 22px; border-top: 1px solid var(--stage-line); border-bottom: 1px solid var(--stage-line); }
-.settings-guest-prompt b { color: var(--ink); font-size: 14px; }
-.settings-guest-prompt p, .settings-account-note { max-width: 64ch; margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.settings-account-note { max-width: 64ch; margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .settings-loading { min-height: 48px; display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
 
 .settings-choice-field { min-width: 0; margin: 0 0 24px; padding: 0; border: 0; }
@@ -164,7 +162,6 @@ html[data-theme="new"] .settings-nav a:hover { color: var(--stage); background: 
 html[data-theme="new"] .settings-section { border-color: #aeb9b7; }
 html[data-theme="new"] .settings-section-heading h2 { font: 700 30px/1 var(--display); letter-spacing: .008em; }
 html[data-theme="new"] .settings-section-heading p,
-html[data-theme="new"] .settings-guest-prompt p,
 html[data-theme="new"] .settings-account-note,
 html[data-theme="new"] .settings-field > span,
 html[data-theme="new"] .settings-choice small,
@@ -179,7 +176,6 @@ html[data-theme="new"] .settings-field input::placeholder,
 html[data-theme="new"] .settings-field textarea::placeholder { color: #5a6a74; opacity: 1; }
 html[data-theme="new"] .settings-audio-choice,
 html[data-theme="new"] .settings-account-actions,
-html[data-theme="new"] .settings-guest-prompt,
 html[data-theme="new"] .settings-choice,
 html[data-theme="new"] .settings-focus-list,
 html[data-theme="new"] .settings-focus,
@@ -188,7 +184,6 @@ html[data-theme="new"] .settings-row { border-color: #b5bfbb; }
 html[data-theme="new"] .settings-choice b,
 html[data-theme="new"] .settings-focus b,
 html[data-theme="new"] .settings-row h3,
-html[data-theme="new"] .settings-guest-prompt b { color: var(--stage); }
 html[data-theme="new"] .settings-recommendation { border-color: var(--stage); background: #e8eddb; }
 html[data-theme="new"] .settings-recommendation p { color: #283f4e; }
 html[data-theme="new"] .settings-recommendation > div > span,
@@ -258,7 +253,6 @@ html[data-theme="new"] .settings-save:hover:not(:disabled) { border-color: #8b33
   .settings-section-heading h2 { font-size: 26px; }
   .theme-options { grid-template-columns: 1fr; gap: 9px; }
   .model-options { grid-template-columns: 1fr; gap: 9px; }
-  .settings-guest-prompt { align-items: flex-start; flex-direction: column; }
   .settings-data-actions { display: grid; grid-template-columns: 1fr; }
   .settings-data-actions button { justify-content: flex-start; }
   .settings-footer { position: static; align-items: flex-start; flex-direction: column; }

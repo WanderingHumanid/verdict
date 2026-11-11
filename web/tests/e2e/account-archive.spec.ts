@@ -81,6 +81,67 @@ async function mockSupabase(page: Page) {
   );
 }
 
+test("the streak counts a round saved today, in the learner's own timezone", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  // A round saved a moment ago, still "today" locally. A UTC day key would
+  // drop it for anyone whose evening is already tomorrow in UTC.
+  const today = new Date().toISOString();
+  await page.route("**/rest/v1/debate_sessions*", (route) => {
+    if (route.request().method() !== "GET") {
+      return route.fulfill({ status: 201, json: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } });
+    }
+    return route.fulfill({
+      json: [{
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        topic: "Should schools ban phones?",
+        learner_position: "for",
+        persona: "skeptic",
+        difficulty: "challenge",
+        duration_minutes: 5,
+        status: "completed",
+        started_at: today,
+        finished_at: today,
+        created_at: today,
+      }],
+    });
+  });
+  await goToAccount(page);
+
+  await expect(page.locator(".progress-stats")).toContainText(/DAY STREAK/);
+  await expect(page.locator(".progress-stats")).toContainText("1");
+});
+
+test("a kept recording opens through a signed link in the archive", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await page.route("**/rest/v1/presentation_feedbacks*", (route) =>
+    route.fulfill({
+      json: {
+        transcript: "Phones away help students focus.",
+        signals: { wpm: 118, filler_count: 0, pause_count: 2 },
+        report: { communication_score: 4 },
+        audio_path: `${USER_ID}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.webm`,
+      },
+    }),
+  );
+  await page.route("**/storage/v1/object/sign/presentation-audio/**", (route) =>
+    route.fulfill({
+      json: {
+        signedURL: "/storage/v1/object/sign/presentation-audio/kept.webm?token=abc",
+      },
+    }),
+  );
+  await goToAccount(page);
+
+  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.locator(".archive-row").first().click();
+  await expect(page.getByRole("region", { name: "Saved debate transcript" })).toBeVisible();
+  // The retention choice must be readable later, not just claimed at save time.
+  await expect(page.getByLabel("Your kept delivery recording")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Download recording/ })).toBeVisible();
+});
+
 test("the archive shows five sessions first and expands on demand", async ({ page }) => {
   await seedSignedIn(page);
   await mockSupabase(page);
@@ -97,6 +158,21 @@ test("the archive shows five sessions first and expands on demand", async ({ pag
 
   await page.getByRole("button", { name: /Show latest 5/ }).click();
   await expect(page.locator(".archive-row")).toHaveCount(5);
+});
+
+test("the analysis tab names the scale of its average and never trends fillers", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await goToAccount(page);
+
+  const stats = page.locator(".progress-stats");
+  // A rubric average and a weighted verdict are different scales; the tile
+  // must state which one this number is.
+  await expect(stats).toContainText(/AVG SCORE/);
+  await expect(stats).not.toContainText("AVG OVERALL");
+  // Filler counts under-report from the transcript, so they are not a trend.
+  await expect(stats).not.toContainText("FILLERS / 100W");
+  await expect(page.getByText(/Coaching estimate from an AI model/i)).toHaveCount(0);
 });
 
 test("the home opens the delivery room as a first-class mode", async ({ page }) => {

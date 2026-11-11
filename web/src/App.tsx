@@ -37,7 +37,7 @@ import { generateAndSaveLearningPlan, loadSessionDigests } from "./services/plan
 import type { SessionDigest } from "./services/plan-api";
 import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics";
 import { loadProfile } from "./services/profiles";
-import { cacheApplicationSettings, loadApplicationSettings, normalizeApplicationSettings, type ApplicationSettings } from "./services/app-settings";
+import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, normalizeApplicationSettings, type ApplicationSettings } from "./services/app-settings";
 import { difficultyFor, difficultyOptions, personaFor, personas, starterTopics, type DifficultyKey, type PersonaKey } from "./features/debate-catalog";
 import { buildRecommendation, hydratePrefs, isOnboardingDone, loadPrefs, orderedStarterTopics, preferencesFor } from "./services/learner-prefs";
 import type { OnboardingResult } from "./features/onboarding/OnboardingFlow";
@@ -355,8 +355,8 @@ function VerdictScoreUnavailable() {
     <div className="score-summary verdict-score-unavailable">
       <div className="score-figure"><span>WEIGHTED SCORE</span><b>—<small> / 100</small></b><p>A weighted score is not available for this review.</p></div>
       <div className="score-bars">
-        {["CASE STRUCTURE", "EVIDENCE & SUPPORT", "REBUTTAL", "PERSUASION", "DELIVERY"].map((label) => (
-          <div className="score-bar is-unrated" key={label}><span>{label}</span><div className="score-track is-unrated" /><b>—</b></div>
+        {["ARGUMENT QUALITY", "EVIDENCE & SUPPORT", "LOGIC", "REBUTTAL", "DELIVERY"].map((label) => (
+          <div className="score-bar is-unrated" key={`unavailable-${label}`}><span>{label}</span><div className="score-track is-unrated" /><b>—</b></div>
         ))}
       </div>
     </div>
@@ -387,7 +387,7 @@ function VerdictLoadingPreview() {
 
 export default function App() {
   const { session, user, signOut, loading: authLoading } = useAuth();
-  const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings("guest"));
+  const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(PENDING_SETTINGS_KEY));
   const [authCallbackPending, setAuthCallbackPending] = useState(() => isSupabaseAuthCallback());
   const [authRecoveryFlow, setAuthRecoveryFlow] = useState(() => isPasswordRecoveryCallback());
   const [view, setView] = useState<View>(() => isPasswordRecoveryCallback() ? "auth" : viewFromHash());
@@ -413,7 +413,6 @@ export default function App() {
   const [turnError, setTurnError] = useState("");
   const [sessionId, setSessionId] = useState(0);
   const [startedAt, setStartedAt] = useState(0);
-  const [endedAt, setEndedAt] = useState(0);
   const [cueSequence, setCueSequence] = useState(0);
   const [cueVisible, setCueVisible] = useState(false);
   const [recordId, setRecordId] = useState<string | null>(null);
@@ -460,7 +459,7 @@ export default function App() {
   const [closingGate, setClosingGate] = useState(false);
   const [scoringStopped, setScoringStopped] = useState(false);
   // The room's own toggle: a session choice seeded from the permanent setting.
-  const [streamReplies, setStreamReplies] = useState(() => loadApplicationSettings("guest").streamReplies);
+  const [streamReplies, setStreamReplies] = useState(() => loadApplicationSettings(PENDING_SETTINGS_KEY).streamReplies);
   const [modelStatus, setModelStatus] = useState<ModelStatus>({ status: "unknown" });
   const [modelChecking, setModelChecking] = useState(false);
   const clockPausedRef = useRef(false);
@@ -521,6 +520,17 @@ export default function App() {
     0,
   );
   const lastLearnerMessage = [...messages].reverse().find((message) => message.speaker === "learner" && message.content.trim());
+  // Disabled buttons never fire hover, so the reason a control is locked has
+  // to be visible text rather than a tooltip.
+  const challengeHint = challenging || streaming || secondsLeft === 0
+    ? ""
+    : learnerTurns.length === 0
+      ? "Follow-ups unlock after your opening turn."
+      : challengeDepth() >= 2
+        ? "Two follow-ups is the limit for this turn. Make your next case."
+        : challengeDone
+          ? "The coach has no further question on this turn."
+          : "";
   const nextPracticeFocus = useMemo(() => {
     const scores: Partial<Record<ScoreKey, number>> = {};
     if (judge) {
@@ -583,7 +593,7 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    setAppSettings(loadApplicationSettings(user?.id ?? "guest"));
+    setAppSettings(loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY));
   }, [user?.id]);
 
   // The permanent settings switch is the default; the room toggle lasts a session.
@@ -663,7 +673,7 @@ export default function App() {
 
   function updateApplicationSettings(next: ApplicationSettings) {
     const normalized = normalizeApplicationSettings(next);
-    cacheApplicationSettings(user?.id ?? "guest", normalized);
+    cacheApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY, normalized);
     setAppSettings(normalized);
   }
 
@@ -708,7 +718,7 @@ export default function App() {
     // Practice is signed-in, so do not send an unauthenticated warm request on
     // the public landing page. Wait for the saved model choice to hydrate too.
     if (authLoading || !user || !prefsReady) return;
-    const key = `${appSettings.model}:${session?.access_token ?? "guest"}`;
+    const key = `${appSettings.model}:${session?.access_token ?? "no-session"}`;
     if (warmedModelRef.current === key) return;
     warmedModelRef.current = key;
     const epoch = ++warmEpochRef.current;
@@ -759,7 +769,7 @@ export default function App() {
     history: DebateMessage[],
     learnerArgument: string | null,
   ) {
-    const applicationSettings = loadApplicationSettings(user?.id ?? "guest");
+    const applicationSettings = loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY);
     if (applicationSettings.usePracticeHistory && user && supabaseConfigured && !memoryLoadedRef.current) {
       try {
         memoryRef.current = await loadSessionDigests(12);
@@ -1078,7 +1088,6 @@ export default function App() {
     }
     setSecondsLeft(chosenDuration * 60);
     setStartedAt(Date.now());
-    setEndedAt(0);
     savedTurnIds.current = new Set();
     let nextRecordId: string | null = null;
     memoryRef.current = [];
@@ -1274,7 +1283,7 @@ export default function App() {
       topic: activeTopic,
       sessionId: recordId,
       accessToken: session?.access_token,
-      model: loadApplicationSettings(user?.id ?? "guest").model,
+      model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
       userId: user?.id ?? null,
       save: Boolean(session && user),
       signal: controller.signal,
@@ -1371,7 +1380,7 @@ export default function App() {
         learner_position: position,
         persona,
         difficulty,
-        model: loadApplicationSettings(user?.id ?? "guest").model,
+        model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
       }, messages, session?.access_token, (partial) => {
         // Show the rubric as soon as it lands, but do not score it yet: the
         // final verdict uses fallacy flags that have not arrived at this point.
@@ -1479,7 +1488,7 @@ export default function App() {
           learner_position: position,
           persona,
           difficulty,
-          model: loadApplicationSettings(user?.id ?? "guest").model,
+          model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
         }, debateTurns, session?.access_token, closing);
         // A stopped run must not write its late result over the paused page.
         if (sequence !== judgeSeqRef.current) return;
@@ -1495,7 +1504,7 @@ export default function App() {
           }
         }
       }
-      const verdict = await requestJudge(scoredReport, delivery, debateTurns, session?.access_token, loadApplicationSettings(user?.id ?? "guest").model);
+      const verdict = await requestJudge(scoredReport, delivery, debateTurns, session?.access_token, loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model);
       if (sequence !== judgeSeqRef.current) return;
       setJudge(verdict);
       if (targetRecordId) {
@@ -1547,7 +1556,6 @@ export default function App() {
     setMessages(debateTurns);
     setRecordId(record.id);
     setStartedAt(new Date(record.started_at).getTime());
-    setEndedAt(record.finished_at ? new Date(record.finished_at).getTime() : Date.now());
     setAnalysis(report);
     setAnalysisComplete(Boolean(report));
     setAnalysisSaved(Boolean(report));
@@ -1622,9 +1630,6 @@ export default function App() {
     // A spoken round ends inside the voice room, not by dropping the learner
     // back into the typed arena: the room offers the closing take itself.
     const askInRoom = Boolean(voiceOpen) && !options?.closingHandled && learnerTurns.length > 0;
-    // The round ends once. The voice path calls this again after the closing
-    // take, so overwriting the timestamp would bill the recording to the debate.
-    setEndedAt((current) => current || Date.now());
     abortRef.current?.abort();
     reviewAbortRef.current?.abort();
     deliveryAbortRef.current?.abort();
@@ -1721,7 +1726,7 @@ export default function App() {
         persona,
         difficulty,
         preferences: learnerAim(),
-        model: loadApplicationSettings(user?.id ?? "guest").model,
+        model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
       };
       const result = await requestChallenge(options, messages, latestLearner.content, depth, session?.access_token);
       if (result.done || !result.follow_up) {
@@ -1773,7 +1778,6 @@ export default function App() {
     setDraft(snapshot.draft);
     setSessionId(snapshot.sessionId);
     setStartedAt(snapshot.startedAt);
-    setEndedAt(0);
     setRecordId(snapshot.recordId);
     setContinuation(snapshot.continuation ?? false);
     setContinuedHistoryCount(Math.min(snapshot.continuedHistoryCount ?? 0, restored.length));
@@ -1888,7 +1892,6 @@ export default function App() {
     setDuration(record.duration_minutes);
     setSecondsLeft(record.duration_minutes * 60);
     setStartedAt(Date.now());
-    setEndedAt(0);
     setMessages(restoredMessages);
     setDraft("");
     setAnalysis(null);
@@ -1946,10 +1949,6 @@ export default function App() {
     setStartingSession(false);
   }
 
-  // Freeze the room clock when the rehearsal ends; the review can take a while,
-  // and its wait must not be reported as time the learner spent in the room.
-  const endedOrNow = endedAt || Date.now();
-  const elapsed = startedAt ? Math.max(0, Math.floor((endedOrNow - startedAt) / 1000)) : 0;
   const modelOffline = modelStatus.status === "model_unavailable";
 
   if (requiresAccount(view) && authLoading) {
@@ -2428,8 +2427,11 @@ export default function App() {
                   onScroll={handleTranscriptScroll}
                   className="transcript-scroll"
                   role="log"
-                  aria-live="polite"
-                  aria-relevant="additions text"
+                  // Announcing every streamed fragment makes a screen reader read
+                  // the reply letter by letter. The region goes quiet while a
+                  // reply is written and speaks up once it is committed.
+                  aria-live={streaming ? "off" : "polite"}
+                  aria-relevant="additions"
                   aria-busy={streaming || challenging}
                 >
                   {messages.length === 0 && (
@@ -2513,6 +2515,8 @@ export default function App() {
                     disabled={streaming || (secondsLeft === 0 && !graceTurn)}
                   />
                   {challengeError && <div className="inline-notice" role="status">{challengeError}</div>}
+                  {challengeHint && <p className="composer-hint" role="status">{challengeHint}</p>}
+                  {modelOffline && <p className="composer-hint is-blocking" role="status">{modelStatus.hint ?? "The practice model is not running."} Nothing is lost — start the model, then make your case.</p>}
                   <div className="composer-bottom">
                     <span>One claim at a time — aim for 1–2 sentences. Enter sends · Shift + Enter adds a line.</span>
                     <button
@@ -2527,15 +2531,7 @@ export default function App() {
                         challengeDone ||
                         secondsLeft === 0
                       }
-                      title={
-                        learnerTurns.length === 0
-                          ? "Make your case first — follow-ups unlock after your opening turn"
-                          : challengeDepth() >= 2
-                            ? "Two follow-ups is the limit for this turn"
-                            : challengeDone
-                              ? "The coach has no further question on this turn. Make your next case."
-                              : "Ask the coach to press your latest point"
-                      }
+                      title={challengeHint ?? "Ask the coach to press your latest point"}
                     >
                       {challenging ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={14} />}
                       <span>
@@ -2548,9 +2544,9 @@ export default function App() {
                               : "Ask a follow-up"}
                       </span>
                     </button>
-                    <button className="send-button" disabled={!draft.trim() || streaming || (secondsLeft === 0 && !graceTurn)} type="submit">
+                    <button className="send-button" disabled={!draft.trim() || streaming || modelOffline || (secondsLeft === 0 && !graceTurn)} type="submit">
                       {streaming ? <LoaderCircle size={16} className="spin" /> : <Send size={15} />}
-                      <span>{streaming ? "Drafting and reviewing" : "Make your case"}</span>
+                      <span>{streaming ? "Drafting and reviewing" : modelOffline ? "Model offline" : "Make your case"}</span>
                     </button>
                   </div>
                 </form>
@@ -2608,7 +2604,7 @@ export default function App() {
               <div className="verdict-stats">
                 <div><span>OVERALL SCORE</span>{judge ? <b>{Math.round(judge.overall * 20)}<small> / 100</small></b> : verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}</div>
                 <div title={verdictRankTitle}><span>WEIGHTED RANK</span>{verdictRank ? <b aria-label={`${formatOrdinal(verdictRank.rank)} out of ${verdictRank.total} among the saved rounds that scored the same ${verdictRank.scored.length} dimensions`}>{formatOrdinal(verdictRank.rank)}<small> of {verdictRank.total}</small></b> : verdictRankLoading || verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}{verdictRank && !verdictRank.full && <small className="verdict-rank-scope">{verdictRank.scored.length} of 5 dimensions</small>}</div>
-                <div><span>DEBATE TIME</span><b>{formatTime(Math.min(elapsed, duration * 60))}</b></div>
+                <div><span>ROUND TIME</span><b>{formatTime(Math.max(0, Math.min(duration * 60 - secondsLeft, duration * 60)))}</b></div>
               </div>
               {verdictComputing && (
                 <div className="scoring-run" role="status" aria-live="polite">
@@ -2723,8 +2719,8 @@ export default function App() {
                           return <div className={`score-bar${dim ? "" : " is-unrated"}`} key={key}>
                             <span>{SCORE_DIMENSION_LABELS[key]}</span>
                             {dim
-                              ? <div className="score-track" role="img" aria-label={`${key} scores ${Math.round(dim.score * 20)} of 100`}><i style={{ width: `${Math.min(100, dim.score / 5 * 100)}%` }} /></div>
-                              : <div className="score-track is-unrated" role="img" aria-label={`${key} not scored yet`} />}
+                              ? <div className="score-track" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} scores ${Math.round(dim.score * 20)} of 100`}><i style={{ width: `${Math.min(100, dim.score / 5 * 100)}%` }} /></div>
+                              : <div className="score-track is-unrated" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} not scored yet`} />}
                             <b>{dim ? Math.round(dim.score * 20) : "—"}</b>
                           </div>
                         })}

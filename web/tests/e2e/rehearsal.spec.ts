@@ -647,7 +647,7 @@ test("Act V records a closing take and reviews it with the verdict automatically
   await expect(page.getByRole("heading", { name: /is in the book/i })).toBeVisible();
   await expect(page.getByText(/Closing take reviewed\. Your weighted score now includes delivery\./)).toBeVisible();
   await expect(page.locator(".score-figure")).toContainText("84");
-  await expect(page.getByRole("img", { name: "communication scores 90 of 100" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "DELIVERY scores 90 of 100" })).toBeVisible();
   await expect.poll(() => transcribeCalls).toBe(1);
   expect(secondAnalysisCalls).toBe(0);
   expect(closingStatement).toContain("Phones away");

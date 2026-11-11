@@ -240,8 +240,6 @@ html[data-theme="new"] .end-button:hover,
 html[data-theme="new"] .end-button.armed { color: #ffab91; border-color: #ed7b59; }
 html[data-theme="new"] .continuation-banner { border-color: #728371; color: #f2f3e9; background: #24394a; }
 html[data-theme="new"] .continuation-banner b { color: var(--brass); }
-html[data-theme="new"] .room-guest { border-color: #81909a; color: #e0e6e8; }
-html[data-theme="new"] .room-guest span { color: var(--brass); }
 html[data-theme="new"] .identity-card,
 html[data-theme="new"] .arena-side-note,
 html[data-theme="new"] .transcript-panel { border-color: #8e9a9e; background: var(--paper-light); }
@@ -335,13 +333,11 @@ html[data-theme="new"] .room-opponent-copy small { font-size: 10px; line-height:
 html[data-theme="new"] .record-card { padding: 10px 3px; border-bottom-color: #61717c; }
 html[data-theme="new"] .record-number { font-size: 29px; }
 html[data-theme="new"] .record-card > span { font-size: 8px; letter-spacing: .1em; }
-html[data-theme="new"] .room-guest { margin-top: 10px; padding: 9px; font-size: 10px; }
 html[data-theme="new"] .arena-bottomline { max-width: 1480px; margin: auto; font-size: 8px; }
 @media (max-width: 1100px) {
   html[data-theme="new"] .arena-grid { grid-template-columns: 165px minmax(0,1fr); gap: 12px; }
   html[data-theme="new"] .room-notes { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
   html[data-theme="new"] .room-opponent { margin: 0; }
-  html[data-theme="new"] .room-guest { margin: 0; }
 }
 @media (max-width: 760px) {
   html[data-theme="new"] .arena-page { padding-inline: 14px; }

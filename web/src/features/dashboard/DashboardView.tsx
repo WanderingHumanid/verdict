@@ -12,8 +12,6 @@ import {
   Play,
   Sparkles,
   Target,
-  TrendingDown,
-  TrendingUp,
 } from "lucide-react";
 import { OpponentEmblem } from "../../components/OpponentEmblem";
 import { difficultyFor, personas, starterTopics, type DifficultyKey, type PersonaKey } from "../debate-catalog";
@@ -28,6 +26,7 @@ import { listBankTopics, type BankTopic } from "../../services/topics";
 import type { AnalysisReport } from "../../services/debate-api";
 import { generateAndSaveLearningPlan, listLearningPlans, type StoredPlan } from "../../services/plan-records";
 import { loadApplicationSettings } from "../../services/app-settings";
+import { currentStreak, localDayKey } from "../../utils/practice";
 import {
   buildRecommendation,
   goalLine,
@@ -79,8 +78,6 @@ type Tally = {
   thisWeek: number;
   avgArgument: number | null;
   weakest: { key: string; label: string; score: number } | null;
-  fillerFirst: number | null;
-  fillerLast: number | null;
   deliveries: number;
 };
 
@@ -95,21 +92,6 @@ type GoalSnapshot = {
   breakdown: { label: string; score: number }[];
   pressureFocus: boolean;
 };
-
-function dayKey(value: string) {
-  return new Date(value).toISOString().slice(0, 10);
-}
-
-function currentStreak(days: Set<string>) {
-  let streak = 0;
-  const cursor = new Date();
-  if (!days.has(dayKey(cursor.toISOString()))) cursor.setDate(cursor.getDate() - 1);
-  while (days.has(dayKey(cursor.toISOString()))) {
-    streak += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return streak;
-}
 
 function greeting() {
   const hour = new Date().getHours();
@@ -241,8 +223,8 @@ function validGoal(value: string | null | undefined): GoalKey | null {
     : null;
 }
 
-function buildTally(records: DebateRecord[], analyses: (AnalysisReport | null)[], feedbacks: { signals?: { filler_rate_per_100w?: number } }[]): Tally {
-  const days = new Set(records.map((record) => dayKey(record.started_at)));
+function buildTally(records: DebateRecord[], analyses: (AnalysisReport | null)[], feedbacks: unknown[]): Tally {
+  const days = new Set(records.map((record) => localDayKey(record.started_at)));
   const weekAgo = Date.now() - 6 * 24 * 60 * 60 * 1000;
   const totals: Record<string, { sum: number; count: number }> = {};
   const sessionScores: number[] = [];
@@ -268,10 +250,6 @@ function buildTally(records: DebateRecord[], analyses: (AnalysisReport | null)[]
     .map(([key, entry]) => ({ key, label: CRITERIA_LABELS[key as (typeof CRITERIA)[number]], score: entry.sum / entry.count }))
     .sort((a, b) => a.score - b.score)[0] ?? null;
 
-  const rates = feedbacks
-    .map((feedback) => feedback.signals?.filler_rate_per_100w)
-    .filter((rate): rate is number => typeof rate === "number");
-
   return {
     sessions: records.length,
     completed: records.filter((record) => record.status === "completed").length,
@@ -281,8 +259,6 @@ function buildTally(records: DebateRecord[], analyses: (AnalysisReport | null)[]
       ? Math.round((sessionScores.reduce((sum, score) => sum + score, 0) / sessionScores.length) * 10) / 10
       : null,
     weakest: weakest && weakest.score < 4 ? weakest : null,
-    fillerFirst: rates.length ? rates[rates.length - 1] : null,
-    fillerLast: rates.length ? rates[0] : null,
     deliveries: feedbacks.length,
   };
 }
@@ -319,14 +295,14 @@ function buildCues(tally: Tally, prefs: LearnerPrefs, go: (view: "setup" | "acco
     });
   }
 
-  const needsDelivery = prefs.focus.includes("delivery") || (tally.fillerLast ?? 0) >= 3;
+  const needsDelivery = prefs.focus.includes("delivery");
   if (needsDelivery) {
     cues.push({
       key: "delivery",
-      title: tally.deliveries === 0 ? "Record a closing take" : "Tighten your filler rate",
+      title: tally.deliveries === 0 ? "Record a closing take" : "Steady the next take",
       body: tally.deliveries === 0
         ? "Delivery is scored from a closing take, so one 60-second recording unlocks it."
-        : `Your latest take used ${tally.fillerLast?.toFixed(1)} fillers per 100 words. Mark each one with a pause instead.`,
+        : "Replay one flagged patch from your last take and re-say that line at a steadier pace.",
       action: "Open delivery room",
       icon: "record",
       onClick: () => go("present"),
@@ -874,16 +850,9 @@ export function DashboardView({
                 <small>{tally.avgArgument !== null ? "across up to 6 reviews" : "needs one review"}</small>
               </div>
               <div>
-                <span>LATEST FILLER RATE</span>
-                <b>{tally.fillerLast !== null ? tally.fillerLast.toFixed(1) : "—"}<small className="unit">/100w</small></b>
-                <small>
-                  {tally.fillerFirst !== null && tally.fillerLast !== null && tally.fillerFirst !== tally.fillerLast
-                    ? <>
-                        {tally.fillerLast < tally.fillerFirst ? <TrendingDown size={12} aria-hidden="true" /> : <TrendingUp size={12} aria-hidden="true" />}
-                        {tally.fillerLast < tally.fillerFirst ? " falling" : " rising"} from {tally.fillerFirst.toFixed(1)}
-                      </>
-                    : tally.deliveries > 0 ? "holding steady" : "no take reviewed yet"}
-                </small>
+                <span>DELIVERY TAKES</span>
+                <b>{tally.deliveries}</b>
+                <small>{tally.deliveries === 0 ? "no take reviewed yet" : "pace and pauses measured"}</small>
               </div>
             </div>
           )}

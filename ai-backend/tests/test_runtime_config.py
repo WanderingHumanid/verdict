@@ -6,7 +6,6 @@ from app.runtime_config import validate_deployment
 def _public(**overrides):
     values = {
         "environment": "public",
-        "require_auth": True,
         "origins": ["https://verdict.example"],
         "allowed_hosts": ["api.verdict.example"],
     }
@@ -14,13 +13,8 @@ def _public(**overrides):
     return validate_deployment(**values)
 
 
-def test_local_development_may_keep_guest_mode():
-    assert _public(environment="local", require_auth=False) == "local"
-
-
-def test_a_public_deployment_without_auth_is_refused():
-    with pytest.raises(ValueError, match="REQUIRE_AUTH=true"):
-        _public(require_auth=False)
+def test_local_development_starts_with_loopback_origins():
+    assert _public(environment="local", origins=["http://127.0.0.1:5173"]) == "local"
 
 
 def test_a_public_deployment_needs_https_origins():

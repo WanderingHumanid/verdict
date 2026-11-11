@@ -275,10 +275,11 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
       {!recordOnly && result && <>
         <div className="present-signals">
           <div><span>PACE</span><b>{result.signals.wpm} wpm</b></div>
-          <div><span>FILLERS</span><b>{result.signals.filler_count}</b></div>
+          <div title="The local transcriber drops many filler sounds, so this is a floor, not a true count."><span>FILLERS*</span><b>{result.signals.filler_count}</b></div>
           <div><span>PAUSES</span><b>{result.signals.pause_count}</b></div>
           <div><span>DELIVERY</span><b>{result.report.communication_score} / 5</b></div>
         </div>
+        <p className="present-metric-note">* Filler counts under-report: the local transcriber removes many “um” and “uh” sounds before the review sees the text. Pace and pauses are measured directly.</p>
         {result.transcript && <p className="present-transcript">{result.transcript}</p>}
         {result.signals.events.length === 0 && (
           <p className="present-empty" role="status">Steady take — no flagged patches. Try a faster or longer passage to surface more coaching.</p>

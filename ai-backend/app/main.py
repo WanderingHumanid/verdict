@@ -5,7 +5,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -15,7 +15,7 @@ from starlette.requests import Request
 from .agents.debate import check_reply, guard_diagnostics, respond_stream
 from .agents.guard import classify_turn, redirect_reply
 from .agents.laya_selector import is_available as laya_available
-from .auth import REQUIRE_AUTH, authenticate_request
+from .auth import authenticate_request
 from .local_models import LocalModel
 from .providers import (
     is_available,
@@ -44,7 +44,6 @@ from .schemas import (
     PlanResponse,
     PresentationReport,
     PresentationRequest,
-    PresentationResponse,
     PresentationTranscriptResponse,
 )
 from .speech import (
@@ -152,7 +151,6 @@ if not allowed_hosts or "*" in allowed_hosts:
     raise ValueError("ALLOWED_HOSTS must contain explicit host names.")
 DEPLOYMENT_ENV = validate_deployment(
     environment=os.getenv("DEPLOYMENT_ENV", "local"),
-    require_auth=REQUIRE_AUTH,
     origins=origins,
     allowed_hosts=allowed_hosts,
 )
@@ -483,8 +481,7 @@ async def debate_analysis_stream(request: AnalysisRequest) -> StreamingResponse:
 )
 async def debate_challenge(
     request: ChallengeRequest,
-    http_request: Request,
-    subject: str | None = Depends(authenticate_request),
+    subject: str = Depends(authenticate_request),
 ) -> ChallengeResponse:
     if request.depth >= 2:
         return ChallengeResponse(done=True, depth=request.depth)
@@ -499,9 +496,8 @@ async def debate_challenge(
             status_code=429,
             detail="The model is busy. Please retry in a moment.",
         )
-    identity = subject or (http_request.client.host if http_request.client else "anonymous")
     # The client's depth is a display hint; the follow-up cap is enforced here.
-    allowed, depth = follow_up_limiter.claim(identity, request.latest)
+    allowed, depth = follow_up_limiter.claim(subject, request.latest)
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -521,7 +517,7 @@ async def debate_challenge(
                 request.preferences.model_dump() if request.preferences else None,
             )
         if result is None:
-            follow_up_limiter.release(identity, request.latest)
+            follow_up_limiter.release(subject, request.latest)
             return ChallengeResponse(done=True, depth=request.depth)
         return ChallengeResponse(
             done=False,
@@ -530,7 +526,7 @@ async def debate_challenge(
             depth=depth,
         )
     except HTTPError as error:
-        follow_up_limiter.release(identity, request.latest)
+        follow_up_limiter.release(subject, request.latest)
         logger.exception("Model challenger failed: %s", error)
         raise HTTPException(
             status_code=503,
@@ -705,51 +701,6 @@ async def presentation_coach(request: PresentationRequest) -> PresentationReport
         raise
     except Exception as error:
         logger.exception("Delivery coaching failed unexpectedly: %s", error)
-        raise HTTPException(
-            status_code=503,
-            detail="Delivery review failed. Check the backend logs and try again.",
-        ) from error
-    finally:
-        stream_slots.release()
-
-
-@app.post(
-    "/api/presentation/analyze",
-    dependencies=[Depends(authenticate_request), Depends(enforce_model_rate_limit)],
-    response_model=PresentationResponse,
-)
-async def presentation_analysis(
-    audio: UploadFile = File(...),  # noqa: B008 - FastAPI reads the upload from this default.
-    topic: str | None = Form(default=None, min_length=3, max_length=240),
-    model: LocalModel | None = Form(default=None),  # noqa: B008 - FastAPI reads this form field.
-) -> PresentationResponse:
-    # Persistence stays in the browser; Python holds audio in memory and discards it.
-    data, filename, content_type = await _validated_presentation_audio(audio)
-    if stream_slots.locked():
-        raise HTTPException(
-            status_code=429,
-            detail="The model is busy. Please retry in a moment.",
-        )
-    await stream_slots.acquire()
-    try:
-        from .agents.delivery_graph import review_delivery_with_graph
-
-        with use_model(model):
-            result, gaps, kind = await review_delivery_with_graph(
-                data, filename, content_type, topic or None
-            )
-        if result is not None and not gaps:
-            return PresentationResponse.model_validate({**result, "ser_reflection": []})
-        raise _delivery_error(gaps, kind)
-    except HTTPError as error:
-        logger.exception("Model delivery coaching failed: %s", error)
-        raise HTTPException(
-            status_code=503, detail="The model could not finish delivery review."
-        ) from error
-    except HTTPException:
-        raise
-    except Exception as error:
-        logger.exception("Delivery review failed unexpectedly: %s", error)
         raise HTTPException(
             status_code=503,
             detail="Delivery review failed. Check the backend logs and try again.",

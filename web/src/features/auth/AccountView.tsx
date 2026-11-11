@@ -10,8 +10,9 @@ import { requestPlan } from "../../services/plan-api";
 import { completePlanDrill, listLearningPlans, listPlanDrillCompletions, loadSessionDigests, saveLearningPlan, uncompletePlanDrill, type StoredPlan } from "../../services/plan-records";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
 import { emptyProfile, loadProfile, saveProfile, type LearnerProfile } from "../../services/profiles";
-import { cacheApplicationSettings, loadApplicationSettings, LOCAL_MODEL_OPTIONS, normalizeApplicationSettings, type ApplicationSettings } from "../../services/app-settings";
+import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, LOCAL_MODEL_OPTIONS, normalizeApplicationSettings, type ApplicationSettings } from "../../services/app-settings";
 import type { ThemePreference } from "../../services/app-settings";
+import { currentStreak, localDayKey, oneDecimal, weightedScore } from "../../utils/practice";
 import { difficultyFor, personaFor, personas } from "../debate-catalog";
 import {
   FOCUS_OPTIONS,
@@ -43,11 +44,12 @@ type PracticeProgress = {
   completed: number;
   streakDays: number;
   avgOverall: number | null;
+  /** The number the average is expressed on, so two scales are never confused. */
+  avgOverallMax: number | null;
   /** What the average covers, so a mixed archive is never shown as one number. */
   avgOverallScope: string | null;
   avgDims: { key: string; score: number }[];
-  fillerFirst: number | null;
-  fillerLast: number | null;
+  latestWpm: number | null;
   deliveries: number;
   weeks: { label: string; count: number }[];
   reviewTrend: ReviewPoint[];
@@ -181,7 +183,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
-  const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(user?.id ?? "guest"));
+  const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY));
   const [appSettingsReady, setAppSettingsReady] = useState(!user);
   const [savingAppSettings, setSavingAppSettings] = useState(false);
   const [appSettingsNotice, setAppSettingsNotice] = useState("");
@@ -484,21 +486,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     }));
   }
 
-  function dayKey(value: string) {
-    return new Date(value).toISOString().slice(0, 10);
-  }
-
-  function currentStreak(days: Set<string>) {
-    let streak = 0;
-    const cursor = new Date();
-    if (!days.has(cursor.toISOString().slice(0, 10))) cursor.setDate(cursor.getDate() - 1);
-    while (days.has(cursor.toISOString().slice(0, 10))) {
-      streak += 1;
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    return streak;
-  }
-
   async function loadPlan() {
     if (planLoaded || planLoading) return;
     if (!user) {
@@ -557,7 +544,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   async function loadProgress() {
     if (!user) {
       setProgressOwnerId(null);
-      setProgress({ sessions: 0, completed: 0, streakDays: 0, avgOverall: null, avgOverallScope: null, avgDims: [], fillerFirst: null, fillerLast: null, deliveries: 0, weeks: [], reviewTrend: [] });
+      setProgress({ sessions: 0, completed: 0, streakDays: 0, avgOverall: null, avgOverallMax: null, avgOverallScope: null, avgDims: [], latestWpm: null, deliveries: 0, weeks: [], reviewTrend: [] });
       setProgressLoading(false);
       return;
     }
@@ -586,7 +573,6 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
       );
       const overalls: number[] = [];
       const dimSums: Record<string, { total: number; count: number }> = {};
-      const oneDecimal = (value: number) => Math.round(value * 10) / 10;
       for (const { analysis } of withAnalysis) {
         const ratings = analysis?.ratings;
         if (!ratings) continue;
@@ -614,31 +600,39 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         .map(({ session }) => bySession.get(session.id))
         .filter((score): score is VerdictScore => Boolean(score));
       let avgOverall: number | null = null;
+      let avgOverallMax: number | null = null;
       let avgOverallScope: string | null = null;
       const newest = scoredRounds[0];
       if (newest) {
         const group = scoredRounds.filter((score) => score.scored.join("|") === newest.scored.join("|"));
-        avgOverall = oneDecimal(group.reduce((sum, score) => sum + score.overall, 0) / group.length);
-        avgOverallScope = `${newest.scored.length} dimensions · ${group.length} ${group.length === 1 ? "round" : "rounds"}`;
+        // Saved verdicts are stored on the 1–5 scale and shown out of 100,
+        // exactly like the scorecard headline.
+        avgOverall = Math.round(group.reduce((sum, score) => sum + score.overall, 0) / group.length * 20);
+        avgOverallMax = 100;
+        avgOverallScope = `${newest.scored.length} of 5 dimensions · ${group.length} ${group.length === 1 ? "round" : "rounds"}`;
       } else if (overalls.length > 0) {
-        // No verdict was saved yet, so only the argument-only reading exists.
+        // No verdict was saved yet, so this is the rubric average, out of 5 —
+        // a different scale from a weighted verdict, which is why it is named.
         avgOverall = oneDecimal(overalls.reduce((sum, value) => sum + value, 0) / overalls.length);
-        avgOverallScope = `argument only · ${overalls.length} ${overalls.length === 1 ? "round" : "rounds"}`;
+        avgOverallMax = 5;
+        avgOverallScope = "rubric average · no saved verdict yet";
       }
-      let fillers: { first: number | null; last: number | null; deliveries: number } = { first: null, last: null, deliveries: 0 };
+      // Pace is measured directly from the transcript, so it is reported;
+      // filler counts under-report because the transcriber drops many "um"s,
+      // which is why they are not turned into a trend here.
+      let deliveryStats: { latestWpm: number | null; deliveries: number } = { latestWpm: null, deliveries: 0 };
       try {
         const feedbacks = await listPresentationFeedbacks(20);
         setDeliveryTakes(feedbacks.slice(0, 3));
-        const rates = feedbacks.map((f) => f.signals.filler_rate_per_100w).filter((r) => typeof r === "number");
-        fillers = {
-          first: rates.length > 0 ? rates[rates.length - 1] : null,
-          last: rates.length > 0 ? rates[0] : null,
+        const wpm = feedbacks.map((f) => f.signals.wpm).filter((value) => typeof value === "number");
+        deliveryStats = {
+          latestWpm: wpm.length > 0 ? Math.round(wpm[0]) : null,
           deliveries: feedbacks.length,
         };
       } catch {
         /* Delivery history is optional. */
       }
-      const days = new Set(sessions.map((s) => dayKey(s.started_at)));
+      const days = new Set(sessions.map((s) => localDayKey(s.started_at)));
       const weeks: { label: string; count: number }[] = [];
       for (let i = 7; i >= 0; i--) {
         const date = new Date();
@@ -656,11 +650,11 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         completed: sessions.filter((s) => s.status === "completed").length,
         streakDays: currentStreak(days),
         avgOverall: avgOverall,
+        avgOverallMax: avgOverallMax,
         avgOverallScope: avgOverallScope,
         avgDims: Object.entries(dimSums).map(([key, v]) => ({ key, score: Math.round(v.total / v.count * 10) / 10 })),
-        fillerFirst: fillers.first,
-        fillerLast: fillers.last,
-        deliveries: fillers.deliveries,
+        latestWpm: deliveryStats.latestWpm,
+        deliveries: deliveryStats.deliveries,
         weeks,
         reviewTrend: withAnalysis
           .filter(({ session: record, analysis }) => record.status === "completed" && analysis?.ratings)
@@ -907,11 +901,12 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                         onClick={() => void toggleDrill(index)}
                         disabled={!storedPlan.id || drillBusy !== null}
                         aria-pressed={done}
-                        title={!storedPlan.id ? "Save this plan to track drill completion" : done ? "Mark this drill as not done" : "Mark this drill done"}
+                        title={!storedPlan.id ? undefined : done ? "Mark this drill as not done" : "Mark this drill done"}
                       >
                         {drillBusy === index ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />}
                         {done ? "Done" : "Mark done"}
                       </button>
+                      {!storedPlan.id && <p className="plan-drill-locked">Rebuild this plan to save it, then drill progress can be tracked.</p>}
                     </article>
                   );
                 })}
@@ -970,9 +965,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               <div><span>SESSIONS</span><b>{progress.sessions}</b></div>
               <div><span>COMPLETED</span><b>{progress.completed}</b></div>
               <div><span>DAY STREAK</span><b>{progress.streakDays}</b></div>
-              <div><span>AVG OVERALL</span><b>{progress.avgOverall === null ? "–" : `${progress.avgOverall} / 5`}</b><small>{progress.avgOverallScope ?? "No scored rounds yet"}</small></div>
+              <div><span>AVG SCORE</span><b>{progress.avgOverall === null ? "–" : `${progress.avgOverall} / ${progress.avgOverallMax ?? 5}`}</b><small>{progress.avgOverallScope ?? "No scored rounds yet"}</small></div>
               <div><span>DELIVERY TAKES</span><b>{progress.deliveries}</b></div>
-              <div><span>FILLERS / 100W</span><b>{progress.fillerFirst === null ? "–" : `${progress.fillerFirst} → ${progress.fillerLast}`}</b></div>
+              <div><span>PACE ON LATEST TAKE</span><b>{progress.latestWpm === null ? "–" : `${progress.latestWpm}`}<small> wpm</small></b></div>
             </div>
             <div className="analysis-visuals">
               <section className="analysis-growth" aria-labelledby="analysis-growth-title">
@@ -1056,7 +1051,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                   {deliveryTakes.map((take) => (
                     <article key={take.id} className="delivery-take">
                       <span>{take.topic ?? "Solo delivery take"}</span>
-                      <b>{Math.round(take.signals.wpm)} WPM · {take.signals.filler_count} filler{take.signals.filler_count === 1 ? "" : "s"}</b>
+                      <b>{Math.round(take.signals.wpm)} WPM · {take.signals.pause_count} pause{take.signals.pause_count === 1 ? "" : "s"}</b>
                       <time dateTime={take.created_at}>{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(take.created_at))}</time>
                     </article>
                   ))}
@@ -1488,11 +1483,10 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                 <span>DELIVERY TAKE</span>
                 <ArchivedRecording delivery={selected.delivery} />
                 <p>
-                  {selected.delivery.signals.wpm} wpm · {selected.delivery.signals.filler_count} filler
-                  {selected.delivery.signals.filler_count === 1 ? "" : "s"} ·{" "}
-                  {selected.delivery.signals.pause_count} pause
+                  {selected.delivery.signals.wpm} wpm · {selected.delivery.signals.pause_count} pause
                   {selected.delivery.signals.pause_count === 1 ? "" : "s"}
                 </p>
+                <p className="archive-metric-note">Filler counts under-report: the local transcriber drops many “um” and “uh” sounds before they reach this review.</p>
               </section>
             )}
             {selected.analysis && <section className="archive-analysis">
@@ -1500,7 +1494,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               {selected.verdict && (
                 <p className="archive-verdict-score">
                   <b>WEIGHTED VERDICT</b>
-                  <strong>{selected.verdict.overall.toFixed(1)} / 5</strong>
+                  <strong>{weightedScore(selected.verdict.overall)}</strong>
                   <small>
                     {selected.verdict.dimensions.length} of 5 dimensions scored
                     {selected.verdict.dimensions.length < 5

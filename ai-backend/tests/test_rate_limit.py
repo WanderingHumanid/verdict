@@ -1,5 +1,4 @@
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -31,15 +30,14 @@ def test_the_window_rolls_over():
     assert limiter.allow("a", now=10.1)[0] is True
 
 
-def test_the_model_limit_is_per_subject_or_guest_ip(monkeypatch):
+def test_the_model_limit_is_per_learner(monkeypatch):
     monkeypatch.setattr(rate_limit, "model_limiter", SlidingWindowLimiter(limit=1))
-    request = SimpleNamespace(client=SimpleNamespace(host="203.0.113.5"))
 
-    asyncio.run(enforce_model_rate_limit(request, subject="learner-a"))
+    asyncio.run(enforce_model_rate_limit(subject="learner-a"))
     with pytest.raises(HTTPException) as raised:
-        asyncio.run(enforce_model_rate_limit(request, subject="learner-a"))
+        asyncio.run(enforce_model_rate_limit(subject="learner-a"))
     assert raised.value.status_code == 429
     assert raised.value.headers["Retry-After"]
 
     # A different signed-in learner has a separate budget.
-    asyncio.run(enforce_model_rate_limit(request, subject="learner-b"))
+    asyncio.run(enforce_model_rate_limit(subject="learner-b"))

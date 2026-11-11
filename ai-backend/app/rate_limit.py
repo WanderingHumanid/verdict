@@ -51,15 +51,15 @@ model_limiter = SlidingWindowLimiter(MODEL_RATE_LIMIT_PER_MINUTE)
 
 
 def client_key(request: Request) -> str:
+    """The unauthenticated caller's address, used only by the request limiter."""
     return request.client.host if request.client else "unknown"
 
 
 async def enforce_model_rate_limit(
-    request: Request,
-    subject: str | None = Depends(authenticate_request),
+    subject: str = Depends(authenticate_request),
 ) -> None:
-    """Per signed-in learner (or guest IP) budget for model-backed endpoints."""
-    allowed, retry_after = model_limiter.allow(subject or client_key(request))
+    """Per-learner budget for model-backed endpoints."""
+    allowed, retry_after = model_limiter.allow(subject)
     if not allowed:
         raise HTTPException(
             status_code=429,

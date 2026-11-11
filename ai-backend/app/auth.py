@@ -1,3 +1,10 @@
+"""Bearer-token verification for every practice endpoint.
+
+Verdict is a signed-in product: there is no guest practice path. The API
+verifies a Supabase access token on every request except the health probe, so
+a missing or invalid token is always a 401 rather than an anonymous session.
+"""
+
 import asyncio
 import os
 from typing import Annotated
@@ -15,24 +22,23 @@ JWKS_URL = os.getenv("SUPABASE_JWKS_URL", "").strip() or (
 JWT_ISSUER = os.getenv("SUPABASE_JWT_ISSUER", "").strip() or (
     f"{SUPABASE_URL}/auth/v1" if SUPABASE_URL else ""
 )
-REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "true").strip().lower() == "true"
 bearer = HTTPBearer(auto_error=False)
 jwks_client = PyJWKClient(JWKS_URL, cache_jwk_set=True, lifespan=3600) if JWKS_URL else None
 
-if REQUIRE_AUTH and (not JWKS_URL or not JWT_ISSUER):
+if not JWKS_URL or not JWT_ISSUER:
     raise ValueError(
-        "SUPABASE_URL or explicit JWKS and issuer URLs are required when REQUIRE_AUTH=true."
+        "SUPABASE_URL or explicit JWKS and issuer URLs are required to verify sign-ins."
     )
 
 
 async def authenticate_request(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> str | None:
-    """Return the verified subject, or None for a guest when guest mode is allowed."""
+) -> str:
+    """Return the verified subject of the signed-in learner."""
     return await require_token(credentials.credentials if credentials else None)
 
 
-async def require_token(token: str | None) -> str | None:
+async def require_token(token: str | None) -> str:
     """Verify a bearer token supplied outside the Authorization header.
 
     A browser WebSocket handshake cannot set an Authorization header, so the
@@ -40,9 +46,7 @@ async def require_token(token: str | None) -> str | None:
     the same ones an HTTP request gets; only the transport of the token differs.
     """
     if not token:
-        if REQUIRE_AUTH:
-            raise HTTPException(status_code=401, detail="Sign in to use the debate service.")
-        return None
+        raise HTTPException(status_code=401, detail="Sign in to use the debate service.")
 
     if jwks_client is None or not JWT_ISSUER:
         raise HTTPException(status_code=503, detail="Account token verification is not configured.")

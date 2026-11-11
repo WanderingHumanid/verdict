@@ -343,9 +343,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .continuation-banner { max-width: 1510px; margin: 12px auto 0; padding: 10px 13px; display: flex; align-items: center; gap: 12px; border: 1px solid #9d865d; color: #e5dac4; background: #24252b; font-size: 11px; line-height: 1.5; }
 .continuation-banner b { flex: 0 0 auto; color: var(--brass); font: 8px var(--mono); letter-spacing: .08em; }
 .continuation-banner span { color: #d1c8b8; }
-.room-guest { margin-top: 14px; padding: 10px 11px; border: 1px dashed #6b6257; color: #d0c8b9; font-size: 10px; line-height: 1.55; }
-.room-guest span { display: block; margin-bottom: 5px; color: var(--brass); font: 8px var(--mono); letter-spacing: .05em; }
-.room-guest p { margin: 0; }
 .resume-banner { margin-top: 26px; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--brass); color: var(--paper-light); background: var(--stage-raised); }
 .resume-banner span { color: var(--brass); font: 8px var(--mono); letter-spacing: .09em; }
 .resume-banner p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
@@ -452,6 +449,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .argument-composer textarea { width: 100%; min-height: 90px; padding: 11px 12px; resize: vertical; border: 0; outline: none; color: var(--ink); background: transparent; font: 16px/1.5 var(--serif); }
 .argument-composer textarea:focus-visible { outline: 2px solid var(--cue); outline-offset: -3px; }
 .argument-composer textarea::placeholder { color: #655c50; opacity: 1; }
+.composer-hint { margin: 0 12px 2px; padding: 5px 8px; border-left: 2px solid #9a8152; color: #6b5f4c; font-size: 11px; line-height: 1.45; }
+.composer-hint.is-blocking { border-left-color: #8d4035; color: #6d3a31; }
 .composer-bottom { min-height: 45px; padding: 0 10px 9px 12px; display: flex; align-items: end; justify-content: flex-start; gap: 10px; }
 .composer-bottom > span { margin-right: auto; }
 .composer-bottom > span { padding-bottom: 7px; color: #4f493f; font-size: 12px; line-height: 1.5; }

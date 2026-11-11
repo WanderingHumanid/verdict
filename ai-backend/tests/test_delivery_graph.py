@@ -193,61 +193,67 @@ class _Upload:
         return b"audio"
 
 
-def _api_status(monkeypatch, kind: str, gaps: list[str]) -> int:
-    async def fake_review(*_args, **_kwargs):
+def _transcribe_status(monkeypatch, kind: str, gaps: list[str]) -> int:
+    async def fake_transcribe(*_args, **_kwargs):
         return None, gaps, kind
 
     monkeypatch.setattr(main, "validate_audio", lambda *_args: None)
     monkeypatch.setattr(main, "probe_duration", lambda *_args: None)
-    monkeypatch.setattr(delivery_graph, "review_delivery_with_graph", fake_review)
+    monkeypatch.setattr(delivery_graph, "transcribe_delivery", fake_transcribe)
     with pytest.raises(HTTPException) as raised:
-        asyncio.run(main.presentation_analysis(audio=_Upload(), topic=None))
+        asyncio.run(main.presentation_transcribe(audio=_Upload()))
     return raised.value.status_code
 
 
 def test_the_api_reports_a_missing_transcription_engine_as_unavailable(monkeypatch):
-    status = _api_status(monkeypatch, "unavailable", ["Transcription is unavailable."])
+    status = _transcribe_status(monkeypatch, "unavailable", ["Transcription is unavailable."])
     assert status == 503
 
 
 def test_the_api_reports_a_rejected_upload_as_too_large(monkeypatch):
-    status = _api_status(monkeypatch, "audio", ["Audio is over 180s. Trim and retry."])
+    status = _transcribe_status(monkeypatch, "audio", ["Audio is over 180s. Trim and retry."])
     assert status == 413
 
 
 def test_the_api_reports_a_silent_recording_as_a_bad_request(monkeypatch):
-    status = _api_status(monkeypatch, "no_speech", ["No speech detected in that recording."])
+    status = _transcribe_status(monkeypatch, "no_speech", ["No speech detected in that recording."])
     assert status == 400
 
 
 def test_the_api_reports_an_incomplete_coaching_run_as_a_bad_gateway(monkeypatch):
-    status = _api_status(monkeypatch, "failed", ["delivery coaching incomplete: bad reply"])
-    assert status == 502
+    async def fake_coach(_topic, _segments, _signals):
+        return None, ["delivery coaching incomplete: bad reply"], "failed"
+
+    monkeypatch.setattr(delivery_graph, "coach_transcript", fake_coach)
+    request = PresentationRequest(topic=None, segments=SEGMENTS, signals=_signals())
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(main.presentation_coach(request=request))
+    assert raised.value.status_code == 502
 
 
-def test_the_api_rejects_an_overlong_recording_before_reviewing_it(monkeypatch):
-    reviewed = False
+def test_the_api_rejects_an_overlong_recording_before_transcribing_it(monkeypatch):
+    transcribed = False
 
-    async def fake_review(*_args, **_kwargs):
-        nonlocal reviewed
-        reviewed = True
+    async def fake_transcribe(*_args, **_kwargs):
+        nonlocal transcribed
+        transcribed = True
         return None, [], ""
 
     monkeypatch.setattr(main, "validate_audio", lambda *_args: None)
     monkeypatch.setattr(main, "probe_duration", lambda *_args: 240.0)
-    monkeypatch.setattr(delivery_graph, "review_delivery_with_graph", fake_review)
+    monkeypatch.setattr(delivery_graph, "transcribe_delivery", fake_transcribe)
 
     with pytest.raises(HTTPException) as raised:
-        asyncio.run(main.presentation_analysis(audio=_Upload(), topic=None))
+        asyncio.run(main.presentation_transcribe(audio=_Upload()))
 
     assert raised.value.status_code == 400
     assert "over 180s" in raised.value.detail
-    assert reviewed is False
+    assert transcribed is False
 
 
 def test_the_api_rejects_audio_that_is_not_really_audio(monkeypatch):
     with pytest.raises(HTTPException) as raised:
-        asyncio.run(main.presentation_analysis(audio=_Upload(), topic=None))
+        asyncio.run(main.presentation_transcribe(audio=_Upload()))
 
     assert raised.value.status_code == 400
     assert "look like audio" in raised.value.detail

@@ -1,4 +1,4 @@
-"""Startup checks that keep the guest-mode API off a public deployment."""
+"""Startup checks that keep an unsafe deployment from starting."""
 
 PUBLIC_ENVIRONMENTS = {"public", "production"}
 VALID_ENVIRONMENTS = {"local", *PUBLIC_ENVIRONMENTS}
@@ -8,7 +8,6 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 def validate_deployment(
     *,
     environment: str,
-    require_auth: bool,
     origins: list[str],
     allowed_hosts: list[str],
 ) -> str:
@@ -20,11 +19,6 @@ def validate_deployment(
         )
     if normalized not in PUBLIC_ENVIRONMENTS:
         return normalized
-    if not require_auth:
-        raise ValueError(
-            "DEPLOYMENT_ENV=public requires REQUIRE_AUTH=true with Supabase configured. "
-            "Guest mode is for private, local use only."
-        )
     insecure = [origin for origin in origins if not origin.lower().startswith("https://")]
     if insecure:
         raise ValueError(

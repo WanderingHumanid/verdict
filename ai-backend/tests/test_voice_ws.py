@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app import main
-from app.auth import require_token
+from app.auth import require_token as _real_require_token
 from app.rate_limit import SlidingWindowLimiter, model_limiter, request_limiter
 from app.voice import routes
 from app.voice.openers import OpenerCache
@@ -25,11 +25,17 @@ REPLY = "You want the levy. But who audits it? And what happens in year three?"
 
 
 @pytest.fixture(autouse=True)
-def guest_mode(monkeypatch):
-    """A local .env may enable REQUIRE_AUTH; the guest path is what these test."""
-    import app.auth as auth
+def signed_in_token(monkeypatch):
+    """Every socket is signed in; these tests stand in for a verified session."""
+    monkeypatch.setattr(routes, "require_token", _verified_token)
 
-    monkeypatch.setattr(auth, "REQUIRE_AUTH", False)
+
+async def _verified_token(token):
+    if not token:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=401, detail="Sign in to use the debate service.")
+    return "learner-a"
 
 
 @pytest.fixture()
@@ -127,7 +133,7 @@ def _connect(
     client,
     path: str = "/ws/voice",
     origin: str | None = None,
-    token: str | None = None,
+    token: str | None = "test-token",
 ):
     """Connect, authenticate in the first frame, and wait for the ack."""
     headers = {"host": "127.0.0.1"}
@@ -185,7 +191,7 @@ def _speak(socket) -> list[dict]:
                 return events
 
 
-def test_a_socket_without_a_token_is_closed_when_auth_is_required(client, monkeypatch):
+def test_a_socket_without_a_token_is_closed(client, monkeypatch):
     async def reject(_token):
         from fastapi import HTTPException
 
@@ -484,12 +490,9 @@ def test_a_malformed_event_is_reported_without_closing_the_socket(client, monkey
     assert pong["type"] == "pong"
 
 
-def test_require_token_still_rejects_an_empty_token(monkeypatch):
-    import app.auth as auth
-
-    monkeypatch.setattr(auth, "REQUIRE_AUTH", True)
+def test_require_token_still_rejects_an_empty_token():
     with pytest.raises(HTTPException) as raised:
         import asyncio
 
-        asyncio.run(require_token(None))
+        asyncio.run(_real_require_token(None))
     assert raised.value.status_code == 401

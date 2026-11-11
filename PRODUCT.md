@@ -39,7 +39,7 @@ Learners can choose a curated or custom motion, their side, an opponent persona,
 - Debate voice mode uses local faster-whisper transcription (`base.en` by default) and local Kokoro speech synthesis when its optional dependencies and model files are installed. Delivery review uses faster-whisper `distil-large-v3.5` by default. Hosted transcription is not implemented. Hosted model generation is supported through an operator-configured OpenAI-compatible endpoint; keys stay server-side and are not supplied per learner.
 - Recorded audio is discarded immediately by default (10MB / 180s caps). Retention is available only through an explicit learner setting.
 - Keep Python modules focused, code readable, and comments minimal.
-- Backend requires explicit `WEB_ORIGIN` and `ALLOWED_HOSTS`, applies no-store/security response headers, validates request sizes, and caps simultaneous streams (`MAX_ACTIVE_STREAMS=2`). `REQUIRE_AUTH=true` is the default and verifies signed-in users with Supabase JWKS; an explicit local API guest override does not unlock guest practice in the browser app.
+- Backend requires explicit `WEB_ORIGIN` and `ALLOWED_HOSTS`, applies no-store/security response headers, validates request sizes, and caps simultaneous streams (`MAX_ACTIVE_STREAMS=2`). Every practice route verifies a signed-in learner with Supabase JWKS; there is no guest practice path.
 - Keyboard access, visible focus, and reduced-motion CSS support are implemented across the practice flow.
 
 ## Brand Commitments

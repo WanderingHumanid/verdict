@@ -272,7 +272,7 @@ export function PracticeHome({
             <div>
               <span className="programme-label">Recent work</span>
               <h3>{records.length ? `${records.length} recent ${records.length === 1 ? "round" : "rounds"}` : "Ready when you are"}</h3>
-              <p>{records[0] ? `${records[0].status === "completed" ? "Last reviewed" : "In progress"} · ${dateLabel(records[0].started_at)}` : "Your sessions and reviews will collect here."}</p>
+              <p>{records[0] ? `${records[0].status === "completed" ? "Completed" : "In progress"} · ${dateLabel(records[0].started_at)}` : "Your sessions and reviews will collect here."}</p>
             </div>
           </div>
           <div className="motion-actions">
@@ -291,7 +291,7 @@ export function PracticeHome({
           <div className="programme-recent-list">
             {records.map((record) => (
               <button className="programme-recent-row" type="button" key={record.id} onClick={() => onOpenRecord(record.id)}>
-                <span className={`recent-status ${record.status}`}>{record.status === "completed" ? "Reviewed" : "In progress"}</span>
+                <span className={`recent-status ${record.status}`}>{record.status === "completed" ? "Completed" : "In progress"}</span>
                 <span className="recent-topic">{record.topic}</span>
                 <time dateTime={record.started_at}>{dateLabel(record.started_at)}</time>
                 <ArrowRight size={17} aria-hidden="true" />

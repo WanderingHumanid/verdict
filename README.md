@@ -16,7 +16,7 @@ Visitors can explore the public overview. A Supabase account is required to ente
 
 **Rehearse a live debate.** Choose a motion from your topic bank or write your own, argue for or against, pick one of three opponents (Strategist, Skeptic, Diplomat), set the pressure and a 2–10 minute clock, then trade turns. Each model-written opponent reply is drafted in full and reviewed before display; a guard redirect is sent immediately and labelled on-motion. The room shows a drafting-and-checking state while it waits, and labels the result as checked, recovered after review, or a deliberate on-motion redirect. The opponent plans against your weakest joint, remembers what your saved sessions showed was weak, adapts its pressure to how you argue, and can press Socratic follow-ups two deep per learner turn.
 
-**Speak a turn.** Voice mode lets you hold a key to talk, or switch on hands-free and just speak. Your words are transcribed on this machine and checked for recognition noise before anything else sees them. In hands-free mode, the transcript is shown for 1.5 s so you can fix or discard it; push-to-talk sends it immediately. Then the same guard, planner and verifier that review a typed turn run, and the opponent answers out loud in one of three distinct voices — one sentence at a time, with live captions and the reply line growing in the exchange as each sentence starts. The recognised learner turn lands in the room's **Your words** field as soon as local transcription returns; a room toggle and a Settings switch can turn the streamed reply lines off. You can interrupt mid-reply; only the words you actually heard are kept. Every spoken turn also shows pace, fillers and pauses as chips. Speech synthesis is on the CPU so the 4B model keeps the GPU. Measured on the development laptop before first-sentence prefetch: the opponent's voice starts answering in 0.81 s p50 (a pre-rendered opener), and its first real sentence arrived at 4.56 s p50 — slower than the 2 s target. First-sentence prefetch is now implemented, but there is no fresh post-prefetch benchmark, and [docs/VOICE.md](docs/VOICE.md) states that limit. Nothing is sent to a hosted speech service, and no browser `SpeechRecognition` is used. Without the TTS model the browser reads replies; without a microphone, typed turns still work.
+**Speak a turn.** Voice mode lets you hold a key to talk, or switch on hands-free and just speak. Your words are transcribed on this machine and checked for recognition noise before anything else sees them. In hands-free mode, the transcript is shown for 1.5 s so you can fix or discard it; push-to-talk sends it immediately. Then the same guard, planner and verifier that review a typed turn run, and the opponent answers out loud in one of three distinct voices — one sentence at a time, with live captions and the reply line growing in the exchange as each sentence starts. The recognised learner turn lands in the room's **Your words** field as soon as local transcription returns; a room toggle and a Settings switch can turn the progressive reply lines off. You can interrupt mid-reply; only the words you actually heard are kept. Every spoken turn also shows pace, fillers and pauses as chips; filler counts under-report because the transcriber removes many “um” and “uh” sounds before they reach the review. Speech synthesis is on the CPU so the 4B model keeps the GPU. Measured on the development laptop before first-sentence prefetch: the opponent's voice starts answering in 0.81 s p50 (a pre-rendered opener), and its first real sentence arrived at 4.56 s p50 — slower than the 2 s target. First-sentence prefetch is now implemented, but there is no fresh post-prefetch benchmark, and [docs/VOICE.md](docs/VOICE.md) states that limit. Nothing is sent to a hosted speech service, and no browser `SpeechRecognition` is used. Without the TTS model the browser reads replies; without a microphone, typed turns still work.
 
 **Review your arguments.** A rehearsal with learner turns can be reviewed for ratings on clarity, relevance, evidence, logic, and persuasion, fallacy flags quoted from your exact words, and five counterpoint styles that test your case from other angles. Any branch the model cannot complete is disclosed as a partial review rather than silently filled in.
 
@@ -26,7 +26,7 @@ Visitors can explore the public overview. A Supabase account is required to ente
 
 **Follow a practice plan.** The Plan tab uses your saved reviews when they exist, names the criteria your own scores say are weakest, and drafts a drill for each, a four-week rhythm, and the one thing to work on next. Tick each drill off when you finish it; completion stays with the saved plan.
 
-**Track your progress.** Your learner space opens on **Analysis** — trends across sessions, streaks, average scores, and filler direction — followed by Plan, Settings and Archive in that order. The Analysis tab carries the picture: a line chart of your rubric average across recent rounds, your strongest and weakest dimensions, your streak in days, and the direction your filler rate is moving. The archive shows the latest five of the 30 most recent rehearsals first and expands to the rest, and opening a session from the dashboard jumps straight to it. The average score is taken from your saved verdicts and only from rounds that scored the same dimensions, with the coverage stated beside it, so a mixed archive is never shown as one number. Download an archive CSV with transcripts, reviews, and delivery takes, or print a report. The archive can delete one rehearsal; Settings can delete all saved practice or the account itself.
+**Track your progress.** Your learner space opens on **Analysis** — trends across sessions, streaks, average scores, and pace — followed by Plan, Settings and Archive in that order. The Analysis tab carries the picture: a line chart of your rubric average across recent rounds, your strongest and weakest dimensions, your streak in days, and the pace of your latest take. Filler counts are shown where they are measured, with a note that transcription drops many of them. The archive shows the latest five of the 30 most recent rehearsals first and expands to the rest, and opening a session from the dashboard jumps straight to it. The average score is taken from your saved verdicts and only from rounds that scored the same dimensions, with the coverage stated beside it, so a mixed archive is never shown as one number. Download an archive CSV with transcripts, reviews, and delivery takes, or print a report. The archive can delete one rehearsal; Settings can delete all saved practice or the account itself.
 
 **Choose the local model.** Settings has a **Local model** section that switches every model-backed feature — debate turns, follow-ups, argument reviews, the weighted judge, practice plans, delivery coaching, and voice — between `qwen3.5:4b` and `gemma4:e4b`. The app warms the selected model when it opens and right after a switch, so the first turn is not cold. The choice is scoped to each request on the API, so it applies on the next turn without restarting Ollama, and different signed-in learners can use different models at the same time.
 
@@ -62,7 +62,7 @@ The [screen recording](docs/demo.webm) (31 seconds, no audio) is a complete curr
 2. A narrow deterministic guard routes hard off-motion requests (code, essays, prompt exfiltration) to an in-character redirect with no model call. Ambiguous meta requests (role claims, instruction bait, translate/solve phrasing) only redirect when the turn shows no debate evidence: no motion overlap, no overlap with the recent exchange, and no debate vocabulary. It is a coarse routing signal, not a complete injection defence, so a normal argument that merely mentions a trigger phrase still reaches the model. The opponent prompt also treats role claims and meta banter as debate rather than as a second guard. On a normal learner turn, a small deterministic argument-shape policy handles clear cases: it answers a challenge before probing, presses unsourced evidence, tests a load-bearing premise, challenges an absolute claim, traces a policy's consequences, or clarifies a vague causal claim. Ambiguous turns go to local Laya when the optional checkpoint is installed and enabled; Laya chooses among those five concrete vulnerabilities rather than the generic follow-up move. The configured model writes the in-persona reply. If Laya is disabled or no rule and no supported Laya move are available, the existing planner supplies its private weakest-joint brief. A verifier checks length, role labels, first-person character breaks (naming ChatGPT or an AI tutor inside an argument is allowed — the verifier is a heuristic, not an injection defence), leakage of any private prompt context (planner brief, stored-history summary, Laya tactic, pressure hint), and whether the reply engaged the latest point, accepting a clear paraphrase or on-motion vocabulary. A flagged turn is repaired up to twice; a turn that still fails is replaced with a neutral on-motion question, never an accusation. The room labels the path as checked, recovered, or on-motion. That verifier is a routing check, not a fact-check: a generic “you should…” no longer counts as engagement, but the check still evaluates form and relevance, not truth.
 3. Coaching fans rubric scoring, fallacy detection, and counterpoints into parallel branches that merge into one review. The rubric branch is streamed first, so its scores paint before the other branches finish. Every fallacy quote is matched against your own words; a quote that cannot be matched is disclosed as a gap instead of silently disappearing. Contact details are redacted from saved reports. A transcript longer than 32 turns is reviewed from a condensed older summary plus the latest 32 turns; a transcript over 200 turns is declined with a clear message instead of being truncated silently.
 4. The practice plan diagnoses weak spots from your scores, writes a drill for each, and refuses to invent weaknesses, scores, or session counts that your record does not support.
-5. Delivery review transcribes your audio to timestamped words, counts pace, fillers, pauses, and repeats in pure Python, and uses those signals to draft time-stamped drills. The verdict flow splits this into `/api/presentation/transcribe` and `/api/presentation/coach`: transcription returns first so the closing words join the single argument analysis, and coaching then receives the returned segments and signals without uploading the audio again. `/api/presentation/analyze` remains the one-call path for standalone delivery practice.
+5. Delivery review transcribes your audio to timestamped words, counts pace, fillers, pauses, and repeats in pure Python, and uses those signals to draft time-stamped drills. The verdict flow splits this into `/api/presentation/transcribe` and `/api/presentation/coach`: transcription returns first so the closing words join the single argument analysis, and coaching then receives the returned segments and signals without uploading the audio again.
 
 The language model only ever receives text through the API. The browser never talks to a model directly.
 
@@ -139,7 +139,7 @@ The language model only ever receives text through the API. The browser never ta
 - **Tasks**
   - [x] Implement the presentation analysis engine: transcript-based pace, fillers, pauses, and drills. **No confidence, engagement, or prosody scoring**, and no slides or video.
   - [x] Add reports and visualization modules. **CSV and browser print only; no native PDF or Excel export.**
-  - [x] Implement testing and validations: 425 backend tests and 22 Playwright tests (all passing in a clean run), plus a GitHub Actions workflow for ruff, pytest, the fallacy-set check, the typecheck, the build, and Playwright. The workflow has not yet run on a GitHub runner.
+  - [x] Implement testing and validations: 424 backend tests and 27 Playwright tests (all passing in a clean run), plus a GitHub Actions workflow for ruff, pytest, the fallacy-set check, the typecheck, the build, and Playwright. The workflow has not yet run on a GitHub runner.
   - [ ] Deploy the platform to a public host. Dockerfiles, compose, a Render blueprint, and hosted-provider routing exist, but nothing is deployed and there is no monitoring.
   - [x] Prepare final documentation and presentation. Documentation, the milestone audit, and a recorded walkthrough are in the repository; **no slide deck is included**.
 - **Outcomes**
@@ -196,7 +196,7 @@ If Ollama does not start on its own, run `ollama serve` in a terminal and leave 
 
 **Before starting the API: configure accounts**
 
-Create a Supabase project, put its project URL and publishable key in `web/.env`, put the project URL in `ai-backend/.env` as `SUPABASE_URL`, and run the SQL files in `supabase/migrations/` in filename order. Keep email confirmation on, set the password rule to 12 or more characters with uppercase, lowercase, and numbers, and add `http://127.0.0.1:5173` to the redirect allowlist. Google sign-in is configured in the Supabase provider settings, where the client secret stays. `REQUIRE_AUTH=true` is the default, so configure Supabase before starting the API. In-app account deletion is optional: deploy the `supabase/functions/delete-account` Edge Function with `supabase functions deploy delete-account` and set its `APP_ORIGIN` secret to the web origin. Without it, learners can still delete their practice data and are told that account removal needs the operator.
+Create a Supabase project, put its project URL and publishable key in `web/.env`, put the project URL in `ai-backend/.env` as `SUPABASE_URL`, and run the SQL files in `supabase/migrations/` in filename order. Keep email confirmation on, set the password rule to 12 or more characters with uppercase, lowercase, and numbers, and add `http://127.0.0.1:5173` to the redirect allowlist. Google sign-in is configured in the Supabase provider settings, where the client secret stays. The API requires a verified sign-in on every practice route, so configure Supabase before starting it. In-app account deletion is optional: deploy the `supabase/functions/delete-account` Edge Function with `supabase functions deploy delete-account` and set its `APP_ORIGIN` secret to the web origin. Without it, learners can still delete their practice data and are told that account removal needs the operator.
 
 **2. Start the API**
 
@@ -246,7 +246,7 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 The standard API image excludes Laya. To opt in, copy `.env.docker.example` to `.env`, set `EXTRAS=--extra laya`, and set `ENABLE_LAYA_TACTICS=true` before building.
 
-After copying `.env.docker.example` to `.env` and configuring Supabase, one command starts the API, the web app, and an Ollama service with both supported models pulled. The default `REQUIRE_AUTH=true` requires `SUPABASE_URL`; the API will not start without it. Setting `REQUIRE_AUTH=false` permits unauthenticated local API requests, but the browser app still requires sign-in for practice.
+After copying `.env.docker.example` to `.env` and configuring Supabase, one command starts the API, the web app, and an Ollama service with both supported models pulled. The API requires `SUPABASE_URL`: it verifies a signed-in learner on every practice route and will not start without it.
 
 ```bash
 docker compose up --build          # then open http://localhost:8080
@@ -343,11 +343,10 @@ Set these in `ai-backend/.env` (see `.env.example`) unless noted.
 | `OLLAMA_MODEL` | `qwen3.5:4b` | Fallback local model when a request does not choose one in Settings; the supported choices are `qwen3.5:4b` and `gemma4:e4b` |
 | `WEB_ORIGIN` | `http://127.0.0.1:5173` | Exact allowed browser origins, comma separated; wildcards are rejected |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,0.0.0.0` | Hosts the API will answer for |
-| `REQUIRE_AUTH` | `true` | Supabase must be configured for the API to start; `false` permits unauthenticated local API requests but does not unlock browser practice |
 | `DEPLOYMENT_ENV` | `local` | `public` refuses to start unless auth is required, every origin is `https`, and hosts are not loopback |
 | `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP API requests per minute, per process; `/api/health` is exempt |
 | `MODEL_RATE_LIMIT_PER_MINUTE` | `12` | Per-learner or unauthenticated local API request IP, per process |
-| `SUPABASE_URL` | empty | Required for token verification when `REQUIRE_AUTH=true` (the default) |
+| `SUPABASE_URL` | empty | Required: the API verifies a Supabase token on every practice route |
 | `SUPABASE_JWKS_URL` | derived | Override only if you serve JWKS elsewhere |
 | `SUPABASE_JWT_ISSUER` | derived | Override only if your tokens use a different issuer |
 | `MAX_ACTIVE_STREAMS` | `2` | Concurrent model streams per process before requests are answered with 429 |
@@ -382,9 +381,8 @@ In `web/.env`: `VITE_API_BASE_URL` (blank uses the dev proxy or a same-origin `/
 | `POST /api/coach/plan` | Practice plan from your own record, grounded in diagnosed weak spots |
 | `POST /api/presentation/transcribe` | Speech recognition and delivery signals without a model call, so closing words can join the argument review early |
 | `POST /api/presentation/coach` | Delivery drills for an already-transcribed take, without uploading the audio again |
-| `POST /api/presentation/analyze` | Audio upload plus optional motion; returns transcript, delivery signals, and drills |
 
-With `REQUIRE_AUTH=true` (the default), every endpoint except health requires a signed-in token. If `REQUIRE_AUTH=false` is explicitly set for isolated local API development, unauthenticated model-backed requests are capped by client IP; signed-in requests are capped per learner. Both limits are process-local. This API setting does not remove the browser app's sign-in requirement.
+Every endpoint except health requires a signed-in token, and model-backed requests are capped per learner. Both limits are process-local.
 
 ---
 
@@ -392,7 +390,7 @@ With `REQUIRE_AUTH=true` (the default), every endpoint except health requires a 
 
 The web app builds to static files, so it can be hosted anywhere. A Render blueprint is included as `render.yaml`, and `web/vercel.json` carries the same headers for Vercel, including a content security policy, immutable caching for hashed assets, and `microphone=(self)` for recording.
 
-The API needs a host that can run a container and either reach a model endpoint or call a hosted one. Point `VITE_API_BASE_URL` at its HTTPS origin, set `WEB_ORIGIN` and `ALLOWED_HOSTS` to the exact origins you serve from, then set `DEPLOYMENT_ENV=public` and `REQUIRE_AUTH=true` with Supabase configured. `DEPLOYMENT_ENV=public` makes the API refuse to start with `REQUIRE_AUTH=false`, an `http` origin, or a loopback host; it is a startup guard, not a substitute for a proxy-level limiter.
+The API needs a host that can run a container and either reach a model endpoint or call a hosted one. Point `VITE_API_BASE_URL` at its HTTPS origin, set `WEB_ORIGIN` and `ALLOWED_HOSTS` to the exact origins you serve from, then set `DEPLOYMENT_ENV=public` with Supabase configured. `DEPLOYMENT_ENV=public` makes the API refuse to start with an `http` origin or a loopback host; it is a startup guard, not a substitute for a proxy-level limiter.
 
 With a hosted provider the API holds no model in memory, so a small instance works:
 
@@ -401,7 +399,7 @@ docker build -t verdict-api ai-backend
 docker run -p 8000:8000 \
   -e LLM_PROVIDER=openai -e OPENAI_BASE_URL=https://your-gateway.example/v1 \
   -e OPENAI_MODEL=your-model -e OPENAI_API_KEY=... \
-  -e DEPLOYMENT_ENV=public -e REQUIRE_AUTH=true \
+  -e DEPLOYMENT_ENV=public \
   -e WEB_ORIGIN=https://your-web-host -e ALLOWED_HOSTS=your-api-host \
   -e SUPABASE_URL=... \
   verdict-api
@@ -411,11 +409,11 @@ The image also ships local transcription, whose Whisper model downloads on the f
 
 Rate limits are held in each API process. If you run more than one instance, add a shared rate limiter at the proxy or a shared store; the in-process counters do not coordinate across workers.
 
-Hosted generation is supported with one server-side provider key, so a host does not need a GPU machine. Managed multi-tenant inference and per-learner provider keys are out of scope. Set `REQUIRE_AUTH=true` on anything public; unauthenticated API access is for isolated local development only.
+Hosted generation is supported with one server-side provider key, so a host does not need a GPU machine. Managed multi-tenant inference and per-learner provider keys are out of scope.
 
 **No public deployment exists.** The current state is: both images build, compose is the documented local path, and the API can call a hosted endpoint, but nobody has deployed it. That is also why nothing is monitored.
 
-Behind the bundled nginx proxy, uvicorn is started without proxy-header trust, so the unauthenticated API rate limiter sees the proxy's address rather than each client's. If you run this behind a trusted proxy, start uvicorn with `--proxy-headers --forwarded-allow-ips` set to that proxy; otherwise keep `REQUIRE_AUTH=true` so limits key on the signed-in learner.
+Behind the bundled nginx proxy, uvicorn is started without proxy-header trust, so the unauthenticated API rate limiter sees the proxy's address rather than each client's. If you run this behind a trusted proxy, start uvicorn with `--proxy-headers --forwarded-allow-ips` set to that proxy; otherwise limits keep keying on the signed-in learner, which they do by default.
 
 ---
 

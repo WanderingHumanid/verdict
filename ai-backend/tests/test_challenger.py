@@ -1,7 +1,6 @@
 """The follow-up question must lean on the learner's own answers without naming them."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from fakes import make_chat
@@ -77,20 +76,13 @@ def test_the_api_caps_follow_ups_even_when_depth_stays_zero(monkeypatch):
     monkeypatch.setattr(main, "is_available", available)
     monkeypatch.setattr(challenger, "challenge_turn", fake_challenge)
     request = ChallengeRequest(topic="Should cities ban cars?", latest=LATEST, depth=0)
-    http_request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
 
-    first = asyncio.run(
-        main.debate_challenge(request=request, http_request=http_request, subject="learner-a")
-    )
-    second = asyncio.run(
-        main.debate_challenge(request=request, http_request=http_request, subject="learner-a")
-    )
+    first = asyncio.run(main.debate_challenge(request=request, subject="learner-a"))
+    second = asyncio.run(main.debate_challenge(request=request, subject="learner-a"))
     assert (first.depth, second.depth) == (1, 2)
 
     with pytest.raises(HTTPException) as raised:
-        asyncio.run(
-            main.debate_challenge(request=request, http_request=http_request, subject="learner-a")
-        )
+        asyncio.run(main.debate_challenge(request=request, subject="learner-a"))
     assert raised.value.status_code == 429
     assert "two follow-ups" in raised.value.detail
 
