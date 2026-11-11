@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, LoaderCircle, LockKeyhole } from "lucide-react";
 import { difficultyFor, personaFor } from "../debate-catalog";
-import { loadProfile, saveProfile, type LearnerProfile } from "../../services/profiles";
+import { loadProfile, markProfileOnboardingDone, saveProfile, type LearnerProfile } from "../../services/profiles";
 import { cacheApplicationSettings, loadApplicationSettings, type ApplicationSettings } from "../../services/app-settings";
 import {
   FOCUS_OPTIONS,
@@ -124,6 +124,9 @@ export function OnboardingFlow({
       goals: goalNote.trim().slice(0, 500) || null,
       retain_audio: retainAudio,
       app_settings: appSettings,
+      // The sheet is finished for this account, so it does not reappear on
+      // another device.
+      onboarding_done: true,
       ...prefsToProfileFields(stamped),
     };
   }
@@ -166,6 +169,10 @@ export function OnboardingFlow({
 
   function skip() {
     markOnboardingDone(userId);
+    // Skipping is a decision, not a gap: record it on the account so the
+    // sheet does not come back on the next device. The browser copy is only a
+    // fallback, so a failed write still lets this device through.
+    void markProfileOnboardingDone(userId).catch(() => undefined);
     onSkip();
   }
 

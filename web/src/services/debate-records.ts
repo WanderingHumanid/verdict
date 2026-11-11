@@ -70,10 +70,12 @@ export async function saveDebateTurn(sessionId: string, message: DebateTurnInput
   if (error && error.code !== "23505") throw error;
 }
 
-export async function finishDebateRecord(sessionId: string) {
+export async function finishDebateRecord(sessionId: string, finishedAt?: number) {
+  // The round's own end time, so the closing take's recording time is not
+  // billed to the debate it closes.
   const { error } = await requireClient()
     .from("debate_sessions")
-    .update({ status: "completed", finished_at: new Date().toISOString() })
+    .update({ status: "completed", finished_at: new Date(finishedAt ?? Date.now()).toISOString() })
     .eq("id", sessionId);
   if (error) throw error;
 }

@@ -588,7 +588,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
     if (pending && pending.content.trim()) onTurnRef.current?.("opponent", pending.content);
   }, []);
 
-  // Switching to Full reply mid-turn should reveal the canonical text now,
+  // Switching to the whole reply mid-turn should reveal the canonical text now,
   // rather than wait for the sentence-by-sentence line to catch up.
   useEffect(() => {
     if (!streamReplies && pendingFinalRef.current) finalizePending();
@@ -734,9 +734,9 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
                   className={`voice-ghost${streamReplies ? " is-on" : ""}`}
                   onClick={() => onStreamRepliesChange(!streamReplies)}
                   aria-pressed={streamReplies}
-                  title="This session only: show the opponent's reply sentence by sentence as they speak."
+                  title="This session only: reveal the reply sentence by sentence as it is spoken. Turn off to wait for the whole, checked reply."
                 >
-                  {streamReplies ? "Streaming" : "Full reply"}
+                  {streamReplies ? "Reveal reply" : "Full reply"}
                 </button>
                 {streamReplies !== streamRepliesDefault && (
                   <button

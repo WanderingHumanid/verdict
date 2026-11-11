@@ -73,7 +73,16 @@ export function savePrefs(userId: string, prefs: LearnerPrefs): void {
   }
 }
 
-export function isOnboardingDone(userId: string): boolean {
+/**
+ * Whether the one-time setup sheet is done for this account.
+ *
+ * The account is the source of truth: a learner who onboarded on one device
+ * must not be asked again on another. The browser copy is a fallback for a
+ * signed-out or offline moment, so a device that knows the answer can still
+ * skip the sheet.
+ */
+export function isOnboardingDone(userId: string, remoteDone = false): boolean {
+  if (remoteDone) return true;
   try {
     return window.localStorage.getItem(doneKey(userId)) === "done";
   } catch {
@@ -126,6 +135,9 @@ export function hydratePrefs(userId: string, profile: LearnerProfile | null): Le
     markOnboardingDone(userId);
     return remote;
   }
+  // The account may already record that the sheet is done even when no
+  // answers were saved: the learner skipped it.
+  if (profile?.onboarding_done) markOnboardingDone(userId);
   const local = loadPrefs(userId);
   const merged = !local.experience && remote.experience ? { ...local, experience: remote.experience } : local;
   if (merged !== local) savePrefs(userId, merged);
@@ -277,4 +289,18 @@ export function orderedStarterTopics(topics: string[], prefs: LearnerPrefs): str
   return [...order, ...rest]
     .map((index) => topics[index])
     .filter((title): title is string => Boolean(title));
+}
+
+/**
+ * Every motion a learner can pick, in one order.
+ *
+ * The learner's own bank leads, then the curated starters arranged for their
+ * stated purpose. Every screen that lists motions uses this list, so the
+ * order a learner sees in setup is the order they see on the home page and
+ * in the dashboard.
+ */
+export function mergedMotionTitles(bankTitles: string[], starters: string[], prefs: LearnerPrefs): string[] {
+  const saved = bankTitles.filter((title) => title.trim().length > 0);
+  const curated = orderedStarterTopics(starters, prefs);
+  return [...saved, ...curated].filter((title, index, all) => all.indexOf(title) === index);
 }

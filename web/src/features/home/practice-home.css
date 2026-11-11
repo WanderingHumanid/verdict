@@ -106,6 +106,18 @@
 .welcome-method h3 { margin: 16px 0 7px; color: #17293c; font: 600 22px/1.1 var(--display, "Arial Narrow", sans-serif); }
 .welcome-method li p { max-width: 31ch; margin: 0; color: #526575; font-size: 14px; line-height: 1.55; }
 
+.welcome-links { display: flex; align-items: center; gap: 18px; margin-right: auto; }
+.welcome-links a { color: #405568; font-size: 13px; font-weight: 600; text-decoration: none; }
+.welcome-links a:hover { color: #17293c; text-decoration: underline; text-underline-offset: 4px; }
+.welcome-links a:focus-visible { outline: 2px solid #17293c; outline-offset: 3px; }
+
+.welcome-opponents { padding: 44px 0 48px; display: grid; grid-template-columns: minmax(210px, .72fr) minmax(0, 1.5fr); gap: clamp(32px, 6vw, 80px); border-bottom: 1px solid #aab2ae; }
+.welcome-opponents ul { margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; list-style: none; }
+.welcome-opponents li { padding-top: 12px; border-top: 1px solid #839193; }
+.welcome-opponents b { color: #17293c; font: 600 22px/1.1 var(--display, "Arial Narrow", sans-serif); }
+.welcome-opponents em { display: block; margin-top: 4px; color: #ad432d; font: 12px var(--mono, monospace); font-style: normal; }
+.welcome-opponents p { max-width: 31ch; margin: 12px 0 0; color: #526575; font-size: 14px; line-height: 1.55; }
+
 .welcome-benefits { min-height: 108px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .welcome-benefits > p { max-width: 64ch; margin: 0; color: #405568; font-size: 15px; line-height: 1.55; }
 .welcome-bottom-cta { flex: 0 0 auto; }
@@ -118,6 +130,8 @@
   .welcome-case { padding: 18px; }
   .welcome-case-motion h2 { font-size: 32px; }
   .welcome-method { grid-template-columns: 1fr; gap: 26px; }
+  .welcome-opponents { grid-template-columns: 1fr; gap: 26px; }
+  .welcome-opponents ul { grid-template-columns: 1fr; gap: 16px; }
 }
 
 @media (max-width: 640px) {
@@ -125,6 +139,7 @@
   .welcome-header { min-height: 64px; }
   .welcome-brand { font-size: 32px; }
   .welcome-header nav { gap: 5px; }
+  .welcome-links { display: none; }
   .welcome-header button { min-height: 42px; padding: 0 10px; font-size: 13px; }
   .welcome-register { gap: 7px; }
   .welcome-hero { padding: 38px 0 34px; grid-template-columns: 1fr; gap: 30px; }

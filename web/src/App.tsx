@@ -39,7 +39,7 @@ import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics"
 import { loadProfile } from "./services/profiles";
 import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, normalizeApplicationSettings, type ApplicationSettings } from "./services/app-settings";
 import { difficultyFor, difficultyOptions, personaFor, personas, starterTopics, type DifficultyKey, type PersonaKey } from "./features/debate-catalog";
-import { buildRecommendation, hydratePrefs, isOnboardingDone, loadPrefs, orderedStarterTopics, preferencesFor } from "./services/learner-prefs";
+import { buildRecommendation, emptyPrefs, hydratePrefs, isOnboardingDone, loadPrefs, mergedMotionTitles, preferencesFor } from "./services/learner-prefs";
 import type { OnboardingResult } from "./features/onboarding/OnboardingFlow";
 import { useAuth } from "./features/auth/AuthProvider";
 import { supabaseConfigured } from "./features/auth/supabase";
@@ -413,6 +413,12 @@ export default function App() {
   const [turnError, setTurnError] = useState("");
   const [sessionId, setSessionId] = useState(0);
   const [startedAt, setStartedAt] = useState(0);
+  // How long the round ran. It is frozen the moment the round closes, so the
+  // closing take's recording time is never billed to the debate it closes.
+  // The end timestamp lives in a ref because the archive write that records
+  // it happens in the same tick as the freeze.
+  const [roundElapsedSeconds, setRoundElapsedSeconds] = useState(0);
+  const roundEndedAtRef = useRef(0);
   const [cueSequence, setCueSequence] = useState(0);
   const [cueVisible, setCueVisible] = useState(false);
   const [recordId, setRecordId] = useState<string | null>(null);
@@ -489,6 +495,12 @@ export default function App() {
   const warmedModelRef = useRef("");
   const warmEpochRef = useRef(0);
   const [prefsReady, setPrefsReady] = useState(false);
+  // Whether the one-time setup sheet is already behind this account.
+  const onboardingDoneRef = useRef(false);
+  // The learner whose profile has actually been loaded. The routing decision
+  // waits for this, so a signed-in learner is never sent through the setup
+  // sheet on the strength of an answer that has not arrived yet.
+  const profileResolvedForRef = useRef("");
   // Digests the memory agent turns into the opponent's private brief.
   const memoryRef = useRef<SessionDigest[]>([]);
   const memoryLoadedRef = useRef(false);
@@ -508,12 +520,13 @@ export default function App() {
     [persona],
   );
   const activeTopic = customTopic.trim() || topicChoice;
-  // The saved bank and the curated starter motions are one list: a learner who
-  // has saved a motion must not lose every built-in topic from setup.
-  const motionTitles = useMemo(() => {
-    const saved = bankTopics.map((topic) => topic.title);
-    return [...saved, ...starterTopics].filter((title, index, all) => all.indexOf(title) === index);
-  }, [bankTopics]);
+  // The saved bank and the curated starter motions are one list, in one order:
+  // a learner who has saved a motion must not lose every built-in topic from
+  // setup, and the order must match the home page and the dashboard.
+  const motionTitles = useMemo(
+    () => mergedMotionTitles(bankTopics.map((topic) => topic.title), starterTopics, user ? loadPrefs(user.id) : emptyPrefs()),
+    [bankTopics, user],
+  );
   const learnerTurns = messages.filter((message) => message.speaker === "learner");
   const totalWords = learnerTurns.reduce(
     (count, message) => count + message.content.trim().split(/\s+/).filter(Boolean).length,
@@ -605,10 +618,16 @@ export default function App() {
     if (!user || !supabaseConfigured) {
       setBankTopics([]);
       setPrefsReady(true);
+      onboardingDoneRef.current = false;
+      // No account to wait for: the routing decision can proceed.
+      profileResolvedForRef.current = user?.id ?? "";
       return;
     }
     let active = true;
     setPrefsReady(false);
+    // The routing decision must not run on a half-loaded account, so the
+    // profile is marked as unresolved for this learner until it lands.
+    profileResolvedForRef.current = "";
     void listBankTopics()
       .then((data) => {
         if (!active) return;
@@ -620,6 +639,11 @@ export default function App() {
       .then((profile) => {
         if (!active) return;
         hydratePrefs(user.id, profile ?? null);
+        // The account records that the one-time setup sheet is done, so a
+        // learner who onboarded on another device is not asked again. The
+        // ref is set before the ready flag, so the routing decision below
+        // never reads a half-loaded answer.
+        onboardingDoneRef.current = isOnboardingDone(user.id, profile?.onboarding_done === true);
         if (profile?.app_settings) {
           const nextSettings = normalizeApplicationSettings(profile.app_settings);
           cacheApplicationSettings(user.id, nextSettings);
@@ -629,9 +653,12 @@ export default function App() {
       })
       .catch(() => {
         // Offline or unmigrated: the cached answers still stand in.
+        onboardingDoneRef.current = isOnboardingDone(user.id);
       })
       .finally(() => {
-        if (active) setPrefsReady(true);
+        if (!active) return;
+        profileResolvedForRef.current = user.id;
+        setPrefsReady(true);
       });
     return () => { active = false; };
   }, [user]);
@@ -639,6 +666,9 @@ export default function App() {
   // After auth resolves, land in the requested protected screen or the learner's home.
   useEffect(() => {
     if (authLoading || authRecoveryFlow || !user || !supabaseConfigured || !prefsReady) return;
+    // The account must be fully loaded before the learner is routed: the
+    // setup sheet is skipped only when the account says it is done.
+    if (profileResolvedForRef.current !== user.id) return;
     if (pendingVoiceStartRef.current === "resume") {
       pendingVoiceStartRef.current = null;
       routedForRef.current = user.id;
@@ -656,7 +686,7 @@ export default function App() {
       // Onboarding is a one-time, per-account step. It must not depend on the
       // visual theme: the default theme is the new one, so a theme check
       // silently skipped the whole setup for every default learner.
-      setView(isOnboardingDone(user.id) ? "home" : "onboarding");
+      setView(onboardingDoneRef.current ? "home" : "onboarding");
     }
   }, [authLoading, authRecoveryFlow, user, prefsReady, view, authDestination]);
 
@@ -1088,6 +1118,10 @@ export default function App() {
     }
     setSecondsLeft(chosenDuration * 60);
     setStartedAt(Date.now());
+    // A new round starts a new clock: the previous round's frozen time must
+    // not carry over.
+    setRoundElapsedSeconds(0);
+    roundEndedAtRef.current = 0;
     savedTurnIds.current = new Set();
     let nextRecordId: string | null = null;
     memoryRef.current = [];
@@ -1153,7 +1187,9 @@ export default function App() {
     if (!user) return;
     const learnerPrefs = loadPrefs(user.id);
     const recommendation = buildRecommendation(learnerPrefs.experience, learnerPrefs);
-    const orderedTopics = orderedStarterTopics(starterTopics, learnerPrefs);
+    // The same list the learner sees, so the motion the room opens with is
+    // the first one on the setup screen.
+    const orderedTopics = mergedMotionTitles(bankTopics.map((topic) => topic.title), starterTopics, learnerPrefs);
     pendingVoiceStartRef.current = null;
     setAuthPurpose(null);
     setTopicChoice(orderedTopics[0] ?? starterTopics[0]);
@@ -1630,6 +1666,13 @@ export default function App() {
     // A spoken round ends inside the voice room, not by dropping the learner
     // back into the typed arena: the room offers the closing take itself.
     const askInRoom = Boolean(voiceOpen) && !options?.closingHandled && learnerTurns.length > 0;
+    // The round ends once, here, before the closing take is offered. The
+    // closing take is a review of the round, not part of it, so its own
+    // recording time must not be billed to the debate.
+    if (roundEndedAtRef.current === 0) {
+      roundEndedAtRef.current = Date.now();
+      setRoundElapsedSeconds(Math.max(0, duration * 60 - secondsLeft));
+    }
     abortRef.current?.abort();
     reviewAbortRef.current?.abort();
     deliveryAbortRef.current?.abort();
@@ -1643,7 +1686,7 @@ export default function App() {
     pendingResumeRef.current = null;
     clearSnapshot();
     if (recordId) {
-      void finishDebateRecord(recordId).catch(() => {
+      void finishDebateRecord(recordId, roundEndedAtRef.current || Date.now()).catch(() => {
         setRecordNotice("The transcript is saved, but the rehearsal could not be marked complete. It will remain in your archive.");
       });
     }
@@ -1857,6 +1900,7 @@ export default function App() {
   }
 
   function completeOnboarding(result: OnboardingResult) {
+    onboardingDoneRef.current = true;
     if (result.profile.display_name) setLearnerName(result.profile.display_name);
     if (result.destination === "delivery") {
       setView("present");
@@ -1868,6 +1912,7 @@ export default function App() {
   }
 
   function skipOnboarding() {
+    onboardingDoneRef.current = true;
     setView(user ? "home" : "landing");
   }
 
@@ -1892,6 +1937,8 @@ export default function App() {
     setDuration(record.duration_minutes);
     setSecondsLeft(record.duration_minutes * 60);
     setStartedAt(Date.now());
+    setRoundElapsedSeconds(0);
+    roundEndedAtRef.current = 0;
     setMessages(restoredMessages);
     setDraft("");
     setAnalysis(null);
@@ -2389,7 +2436,7 @@ export default function App() {
               </aside>
 
               <section className="transcript-panel" role="region" aria-label="Live debate transcript">
-                <div className="transcript-heading"><div><h2>The debate</h2>{continuation && <p>Earlier turns from your archive are part of this conversation.</p>}</div><div className="transcript-heading-actions"><button type="button" className={`stream-toggle${streamReplies ? " is-on" : ""}`} aria-pressed={streamReplies} onClick={() => setStreamReplies((value) => !value)} title="This session only: reveal the reply progressively once it has been checked. Turn off to show the whole reply at once.">{streamReplies ? "Reveal reply" : "Whole reply"}</button>{streamReplies !== appSettings.streamReplies && <button type="button" className="stream-save" onClick={() => rememberStreamReplies(streamReplies)} title="Save this as your default for future rounds">Remember</button>}<span className="round-counter"><span>TURN</span> {Math.max(1, learnerTurns.length).toString().padStart(2, "0")}</span></div></div>
+                <div className="transcript-heading"><div><h2>The debate</h2>{continuation && <p>Earlier turns from your archive are part of this conversation.</p>}</div><div className="transcript-heading-actions"><button type="button" className={`stream-toggle${streamReplies ? " is-on" : ""}`} aria-pressed={streamReplies} onClick={() => setStreamReplies((value) => !value)} title="This session only: reveal the reply progressively once it has been checked. Turn off to wait for the full, checked reply.">{streamReplies ? "Reveal reply" : "Full reply"}</button>{streamReplies !== appSettings.streamReplies && <button type="button" className="stream-save" onClick={() => rememberStreamReplies(streamReplies)} title="Save this as your default for future rounds">Remember</button>}<span className="round-counter"><span>TURN</span> {Math.max(1, learnerTurns.length).toString().padStart(2, "0")}</span></div></div>
                 <AnimatePresence initial={false}>
                   {cueVisible && (
                     <motion.div
@@ -2604,7 +2651,7 @@ export default function App() {
               <div className="verdict-stats">
                 <div><span>OVERALL SCORE</span>{judge ? <b>{Math.round(judge.overall * 20)}<small> / 100</small></b> : verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}</div>
                 <div title={verdictRankTitle}><span>WEIGHTED RANK</span>{verdictRank ? <b aria-label={`${formatOrdinal(verdictRank.rank)} out of ${verdictRank.total} among the saved rounds that scored the same ${verdictRank.scored.length} dimensions`}>{formatOrdinal(verdictRank.rank)}<small> of {verdictRank.total}</small></b> : verdictRankLoading || verdictComputing ? <i className="verdict-stat-skeleton" aria-hidden="true" /> : <b>—</b>}{verdictRank && !verdictRank.full && <small className="verdict-rank-scope">{verdictRank.scored.length} of 5 dimensions</small>}</div>
-                <div><span>ROUND TIME</span><b>{formatTime(Math.max(0, Math.min(duration * 60 - secondsLeft, duration * 60)))}</b></div>
+                <div title="The round clock you watched. It pauses while the opponent answers, so it is your time in the room, not the review's."><span>TIME IN ROOM</span><b>{formatTime(roundElapsedSeconds || Math.max(0, Math.min(duration * 60 - secondsLeft, duration * 60)))}</b></div>
               </div>
               {verdictComputing && (
                 <div className="scoring-run" role="status" aria-live="polite">

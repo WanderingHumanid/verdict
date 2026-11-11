@@ -1251,8 +1251,8 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                   <p className={`app-setting-status ${layaStatus}`} role="status">
                     {layaStatus === "checking" && "Checking whether Laya is enabled…"}
                     {layaStatus === "available" && "Laya is installed and enabled. The checkpoint loads on first use; if it cannot load, the built-in policy and standard replies continue."}
-                    {layaStatus === "unavailable" && "Laya is not enabled or installed here. The built-in policy still handles clear turns; ambiguous turns use the planner."}
-                    {layaStatus === "unknown" && "Could not check right now. The built-in policy still works, and Laya is skipped if it is unavailable."}
+                    {layaStatus === "unavailable" && "Built-in argument policy only. Laya is not enabled or installed here, so the policy that ships with Verdict handles every turn."}
+                    {layaStatus === "unknown" && "Could not check right now. The built-in argument policy works either way, and Laya is skipped if it is unavailable."}
                   </p>
                 </div>
               </div>
@@ -1292,7 +1292,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                 <span className="app-setting-icon"><AudioLines size={17} /></span>
                 <div>
                   <h3>Reveal replies progressively</h3>
-                  <p>Typed rounds show the opponent's checked reply in the exchange as it is revealed. The voice room shows each sentence as it is spoken. Turn this off to show the whole reply at once.</p>
+                  <p>Typed rounds show the opponent's checked reply in the exchange as it is revealed. The voice room shows each sentence as it is spoken. Turn this off to wait for the full, checked reply.</p>
                   <p className="app-setting-status">You can change this for one session inside the debate room.</p>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, ArrowUpRight, LockKeyhole, Settings2 } from "lucide-react";
-import { difficultyFor, personaFor } from "../debate-catalog";
+import { difficultyFor, personaFor, personas } from "../debate-catalog";
 import { listDebateRecords, type DebateRecord } from "../../services/debate-records";
 import { cacheLearningPlan, clearCachedLearningPlan, listLearningPlans, readCachedLearningPlan, type StoredPlan } from "../../services/plan-records";
 import { buildRecommendation, emptyPrefs, firstPracticeCue, goalLine, hasAnswers, loadPrefs, purposeLine } from "../../services/learner-prefs";
@@ -60,6 +60,10 @@ export function PublicWelcome({
     <div className="public-welcome">
       <header className="welcome-header">
         <a className="welcome-brand" href="#/" aria-label="Verdict home">Verdict<span>.</span></a>
+        <nav className="welcome-links" aria-label="What Verdict is">
+          <a href="#how-it-works">The format</a>
+          <a href="#opponents">Opponents</a>
+        </nav>
         <nav aria-label="Account access">
           <button className="welcome-login" type="button" onClick={onSignIn}>Log in</button>
           <button className="welcome-register" type="button" onClick={onRegister}>Create account <ArrowUpRight size={16} aria-hidden="true" /></button>
@@ -91,7 +95,7 @@ export function PublicWelcome({
           </aside>
         </section>
 
-        <section className="welcome-method" aria-labelledby="welcome-method-title">
+        <section className="welcome-method" id="how-it-works" aria-labelledby="welcome-method-title">
           <div className="welcome-section-heading">
             <p className="welcome-kicker">THE REHEARSAL</p>
             <h2 id="welcome-method-title">Three moves.<br /><em>One better argument.</em></h2>
@@ -101,6 +105,22 @@ export function PublicWelcome({
             <li><span>02</span><h3>Make your case</h3><p>Argue in your own words. The opponent responds to your points and follows up on weak spots.</p></li>
             <li><span>03</span><h3>Learn from the round</h3><p>Review five argument criteria, test counterpoints, and get a focused next step for practice.</p></li>
           </ol>
+        </section>
+
+        <section className="welcome-opponents" id="opponents" aria-labelledby="welcome-opponents-title">
+          <div className="welcome-section-heading">
+            <p className="welcome-kicker">THE OPPONENTS</p>
+            <h2 id="welcome-opponents-title">Three ways<br /><em>to push back.</em></h2>
+          </div>
+          <ul>
+            {personas.map((person) => (
+              <li key={person.key}>
+                <b>{person.name}</b>
+                <em>{person.title}</em>
+                <p>{person.line}</p>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="welcome-benefits" aria-label="Why practise with Verdict">

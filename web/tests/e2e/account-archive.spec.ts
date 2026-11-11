@@ -81,6 +81,37 @@ async function mockSupabase(page: Page) {
   );
 }
 
+test("the public page's navigation points at sections that exist", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => window.location.hash === "#/");
+
+  const format = page.getByRole("link", { name: "The format" });
+  const opponents = page.getByRole("link", { name: "Opponents" });
+  await expect(format).toBeVisible();
+  await expect(opponents).toBeVisible();
+  // Both anchors must land on a real section, not a dead target.
+  await expect(page.locator("#how-it-works")).toBeVisible();
+  await expect(page.locator("#opponents")).toBeVisible();
+  await expect(page.locator("#opponents li")).toHaveCount(3);
+});
+
+test("a learner whose account records the setup sheet is not asked again", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  // The account says the sheet is done, but this browser has no local record
+  // of it: the account is the source of truth, so the learner goes home.
+  await page.addInitScript(() => {
+    window.localStorage.removeItem("verdict-onboarding-v2-11111111-1111-4111-8111-111111111111");
+  });
+  await page.route("**/rest/v1/profiles*", (route) =>
+    route.fulfill({ json: { ...PROFILE, onboarding_done: true } }),
+  );
+
+  await page.goto("/");
+  await page.waitForFunction(() => window.location.hash === "#/home");
+  await expect(page.locator("#welcome-title")).toHaveCount(0);
+});
+
 test("the streak counts a round saved today, in the learner's own timezone", async ({ page }) => {
   await seedSignedIn(page);
   await mockSupabase(page);

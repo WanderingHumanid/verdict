@@ -31,7 +31,7 @@ import {
   buildRecommendation,
   goalLine,
   loadPrefs,
-  orderedStarterTopics,
+  mergedMotionTitles,
   preferencesFor,
   purposeLine,
   type GoalKey,
@@ -444,11 +444,10 @@ export function DashboardView({
   const [planWorking, setPlanWorking] = useState(false);
   const [planError, setPlanError] = useState("");
 
-  const suggestedMotions = useMemo(() => {
-    const ordered = orderedStarterTopics(starterTopics, prefs);
-    const saved = bankTopics.map((topic) => topic.title);
-    return [...saved, ...ordered].filter((title, index, all) => all.indexOf(title) === index).slice(0, 4);
-  }, [prefs, bankTopics]);
+  const suggestedMotions = useMemo(
+    () => mergedMotionTitles(bankTopics.map((topic) => topic.title), starterTopics, prefs).slice(0, 4),
+    [prefs, bankTopics],
+  );
 
   const [topic, setTopic] = useState("");
   const [custom, setCustom] = useState("");
