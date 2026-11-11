@@ -1,5 +1,5 @@
 import { supabase } from "../features/auth/supabase";
-import { listDebateRecords, loadDebateAnalysis, loadDebateRecord } from "./debate-records";
+import { listDebateRecords, loadDebateAnalysisEntry, loadDebateRecord } from "./debate-records";
 import { listPresentationFeedbacks } from "./presentation-records";
 
 function requireClient() {
@@ -41,7 +41,8 @@ export async function buildArchiveCsv() {
       turns = "Transcript unavailable";
     }
     try {
-      const analysis = await loadDebateAnalysis(record.id);
+      const entry = await loadDebateAnalysisEntry(record.id);
+      const analysis = entry.report;
       if (analysis?.ratings) {
         review = Object.entries(analysis.ratings)
           .map(([key, rating]) => `${key.replaceAll("_", " ")} ${rating.score}/5`)
@@ -49,6 +50,11 @@ export async function buildArchiveCsv() {
       }
       fallacies = (analysis?.fallacies ?? []).map((flag) => flag.label).join("; ");
       nextSteps = (analysis?.next_steps ?? []).join("; ");
+      if (entry.superseded) {
+        // The review covers the earlier turns, so the export says so rather
+        // than passing it off as the score for the extended transcript.
+        review = `${review ? `${review}; ` : ""}(covers the earlier turns only)`;
+      }
     } catch {
       review = "Review unavailable";
     }

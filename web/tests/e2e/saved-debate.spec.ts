@@ -114,6 +114,42 @@ async function mockSupabase(page: Page, streamRequests: string[]) {
   });
 }
 
+test("an earlier review stays readable and is marked as covering the earlier turns", async ({ page }) => {
+  const streamRequests: string[] = [];
+  await seedSignedIn(page);
+  await mockSupabase(page, streamRequests);
+  // The round was continued, so its saved review no longer covers the
+  // transcript: the archive says so rather than deleting it.
+  await page.route("**/rest/v1/debate_analyses*", (route) =>
+    route.fulfill({ json: { ...ANALYSIS, superseded: true } }),
+  );
+  await mockHealth(page);
+
+  await goToAccount(page);
+  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.locator(".archive-row").filter({ hasText: TOPIC }).first().click();
+
+  await expect(page.getByText("CASE REVIEW · SUPERSEDED")).toBeVisible();
+  await expect(page.getByText(/covers the turns as they were saved/i)).toBeVisible();
+});
+
+test("a verdict opened from the archive can go back to the archive", async ({ page }) => {
+  const streamRequests: string[] = [];
+  await seedSignedIn(page);
+  await mockSupabase(page, streamRequests);
+  await mockHealth(page);
+
+  await goToAccount(page);
+  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.locator(".archive-row").filter({ hasText: TOPIC }).first().click();
+  await page.getByRole("button", { name: /View full verdict/ }).click();
+
+  // The verdict is a screen of its own, and the archive is one click away.
+  await expect(page.getByText(/DEBATE REVIEW/)).toBeVisible();
+  await page.getByRole("button", { name: /Back to archive/ }).click();
+  await expect(page.getByRole("heading", { name: "Saved debates" })).toBeVisible();
+});
+
 test("a saved debate reopens with its follow-up metadata and can continue", async ({ page }) => {
   const streamRequests: string[] = [];
   await seedSignedIn(page);

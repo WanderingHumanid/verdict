@@ -455,7 +455,7 @@ export default function App() {
   const [cueVisible, setCueVisible] = useState(false);
   const [recordId, setRecordId] = useState<string | null>(null);
   const [accountFocusId, setAccountFocusId] = useState<string | null>(null);
-  const [accountStartSection, setAccountStartSection] = useState<"analysis" | "plan">("analysis");
+  const [accountStartSection, setAccountStartSection] = useState<"analysis" | "plan" | "archive">("analysis");
   const [continuation, setContinuation] = useState(false);
   const [continuedHistoryCount, setContinuedHistoryCount] = useState(0);
   const [recordNotice, setRecordNotice] = useState("");
@@ -498,6 +498,9 @@ export default function App() {
   const [verdictRank, setVerdictRank] = useState<VerdictRank | null>(null);
   const [verdictRankLoading, setVerdictRankLoading] = useState(false);
   const [pendingArchiveVerdict, setPendingArchiveVerdict] = useState<{ record: DebateRecord; turns: DebateMessage[]; analysis: AnalysisReport | null; verdict: JudgeVerdict | null; delivery: PresentationResult | null } | null>(null);
+  // Whether the verdict on screen was opened from the archive, so it can offer
+  // a way back. The pending payload is consumed as soon as it is handled.
+  const [verdictFromArchive, setVerdictFromArchive] = useState(false);
   const [challenging, setChallenging] = useState(false);
   const [challengeError, setChallengeError] = useState("");
   const [challengeDone, setChallengeDone] = useState(false);
@@ -1707,6 +1710,7 @@ export default function App() {
       ? (delivery?.transcript.trim() ?? "")
       : null;
     setPendingArchiveVerdict({ record, turns: debateTurns, analysis: report, verdict: savedVerdict, delivery });
+    setVerdictFromArchive(true);
     setView("verdict");
   }
 
@@ -1932,8 +1936,9 @@ export default function App() {
   /** Return to the archive a verdict was opened from. */
   function returnToArchive() {
     setPendingArchiveVerdict(null);
+    setVerdictFromArchive(false);
     setAccountFocusId(null);
-    setAccountStartSection("analysis");
+    setAccountStartSection("archive");
     setView("account");
   }
 
@@ -1955,6 +1960,7 @@ export default function App() {
     setChallengeDone(false);
     setShowJumpToLatest(false);
     setAccountFocusId(null);
+    setVerdictFromArchive(false);
     setView(user ? "home" : "landing");
     setMessages([]);
     setSessionId(0);
@@ -2119,7 +2125,7 @@ export default function App() {
       {view !== "arena" && view !== "verdict" && view !== "onboarding" && view !== "landing" && view !== "auth" && (
         theme === "new" ? (
           <PracticeHeader
-            active={view === "settings" ? "settings" : view === "present" ? "delivery" : view === "account" ? accountStartSection : "debate"}
+            active={view === "settings" ? "settings" : view === "present" ? "delivery" : view === "account" ? (accountStartSection === "plan" ? "plan" : "analysis") : "debate"}
             onHome={returnHome}
             onDebate={openPracticeDebate}
             onAnalysis={openAnalysis}
@@ -2254,7 +2260,7 @@ export default function App() {
                     focusRecordId={accountFocusId}
                     onFocusConsumed={() => setAccountFocusId(null)}
                     theme={theme}
-                    initialSection={accountStartSection === "plan" ? "plan" : "progress"}
+                    initialSection={accountStartSection === "plan" ? "plan" : accountStartSection === "archive" ? "archive" : "progress"}
                     onApplicationSettingsChange={updateApplicationSettings}
                   />
                 )}
@@ -2784,7 +2790,7 @@ export default function App() {
             <header className={`verdict-header verdict-header-review${verdictComputing ? " is-computing" : ""}`}>
               <button className="arena-brand" type="button" onClick={returnHome} aria-label="Verdict home"><span className="brand-mark"><BookOpenText size={16} /></span><span>VERDICT<span className="brand-period">.</span></span></button>
               <span className="verdict-header-title">DEBATE REVIEW <i aria-hidden="true">—</i> {verdictComputing ? "IN PROGRESS" : "COMPLETED"}</span>
-              {pendingArchiveVerdict && (
+              {verdictFromArchive && (
                 // A verdict opened from the archive must be able to go back to
                 // it: today only the brand leaves, and the archive is the
                 // learner's record of every round.

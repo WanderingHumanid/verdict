@@ -157,14 +157,6 @@ export async function saveDebateVerdict(sessionId: string, verdict: JudgeVerdict
   if (!data) throw new Error("The review was not found, so the score could not be saved.");
 }
 
-export async function deleteDebateAnalysis(sessionId: string) {
-  const { error } = await requireClient()
-    .from("debate_analyses")
-    .delete()
-    .eq("session_id", sessionId);
-  if (error) throw error;
-}
-
 export async function deleteDebateRecord(sessionId: string) {
   // Audio in the private bucket has no cascade: deleting the row would strand
   // a retained recording the learner can never open or remove.
@@ -180,13 +172,21 @@ export async function deleteDebateRecord(sessionId: string) {
   if (error) throw error;
 }
 
+/**
+ * The review that currently describes this round.
+ *
+ * A superseded review is returned as nothing: it no longer covers the
+ * transcript, so counting it in an average or showing it as the round's
+ * score would be a claim about a round that has since changed.
+ */
 export async function loadDebateAnalysis(sessionId: string) {
   const { data, error } = await requireClient()
     .from("debate_analyses")
-    .select("report")
+    .select("report, superseded")
     .eq("session_id", sessionId)
     .maybeSingle();
   if (error) throw error;
+  if (data?.superseded === true) return null;
   return (data?.report as AnalysisReport | undefined) ?? null;
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bot, Check, ChevronDown, ChevronUp, Cpu, Download, History, LoaderCircle, MessageSquareText, Printer, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { EmptyCueArt } from "../../components/CueArt";
 import { MarkdownText } from "../../components/Markdown";
-import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateAnalysisEntry, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
+import { deleteDebateRecord, listDebateRecords, loadDebateAnalysisEntry, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
 import { loadAppCapabilities, type AnalysisReport, type JudgeVerdict } from "../../services/debate-api";
 import { listPresentationFeedbacks, loadPresentationFeedbackForSession, createPresentationAudioUrl, type PresentationFeedback } from "../../services/presentation-records";
 import type { PresentationResult } from "../../services/presentation-api";
@@ -177,7 +177,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   focusRecordId?: string | null;
   onFocusConsumed?: () => void;
   theme?: ThemePreference;
-  initialSection?: "progress" | "plan";
+  initialSection?: "progress" | "plan" | "archive";
   onApplicationSettingsChange?: (next: ApplicationSettings) => void;
 }) {
   const newTheme = theme === "new";
@@ -570,8 +570,10 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
       const withAnalysis = await Promise.all(
         sessions.slice(0, 12).map(async (session) => {
           try {
-            const analysis = await loadDebateAnalysis(session.id);
-            return { session, analysis };
+            const entry = await loadDebateAnalysisEntry(session.id);
+            // A superseded review no longer covers the transcript, so it is
+            // not part of any average.
+            return { session, analysis: entry.superseded ? null : entry.report };
           } catch {
             return { session, analysis: null };
           }
