@@ -51,6 +51,7 @@ import { reviewDeliveryTake, type DeliveryTake } from "./services/presentation-r
 import { stripControlMarkers } from "./utils/text";
 import { useCalmMessageMotion, useCalmMotion } from "./utils/motion";
 import { useCommittedAnnouncement } from "./utils/announcement";
+import { usePrintableDetails } from "./utils/print";
 import { formatOrdinal } from "./utils/practice";
 import { PracticeHeader, PracticeHome, PublicWelcome } from "./features/home/PracticeHome";
 import "./features/voice/voice.css";
@@ -419,6 +420,8 @@ export default function App() {
   // transition is gated here instead.
   const pageMotion = useCalmMotion();
   const messageMotion = useCalmMessageMotion();
+  // A printed report opens its own collapsed sections.
+  usePrintableDetails();
   const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(PENDING_SETTINGS_KEY));
   const [authCallbackPending, setAuthCallbackPending] = useState(() => isSupabaseAuthCallback());
   const [authRecoveryFlow, setAuthRecoveryFlow] = useState(() => isPasswordRecoveryCallback());

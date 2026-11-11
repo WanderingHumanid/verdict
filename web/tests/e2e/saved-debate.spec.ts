@@ -133,6 +133,33 @@ test("an earlier review stays readable and is marked as covering the earlier tur
   await expect(page.getByText(/covers the turns as they were saved/i)).toBeVisible();
 });
 
+test("a printed report carries a header and opens its collapsed sections", async ({ page }) => {
+  const streamRequests: string[] = [];
+  await seedSignedIn(page);
+  await mockSupabase(page, streamRequests);
+  await mockHealth(page);
+
+  await goToAccount(page);
+  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.locator(".archive-row").filter({ hasText: TOPIC }).first().click();
+
+  // The printed sheet says what it is.
+  const printHeader = page.locator(".account-print-header");
+  await expect(printHeader).toHaveCount(1);
+  await expect(printHeader).toContainText("Debate archive");
+
+  // The verdict carries the collapsed sections, and a print opens them.
+  await page.getByRole("button", { name: /View full verdict/ }).click();
+  await expect(page.getByText(/DEBATE REVIEW/)).toBeVisible();
+  await expect(page.locator("details").first()).toBeVisible();
+  const before = await page.evaluate(() => document.querySelectorAll("details:not([open])").length);
+  expect(before).toBeGreaterThan(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  await expect(page.locator("details:not([open])")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator("details:not([open])")).toHaveCount(before);
+});
+
 test("a verdict opened from the archive can go back to the archive", async ({ page }) => {
   const streamRequests: string[] = [];
   await seedSignedIn(page);
