@@ -3,6 +3,11 @@
 Verdict is a signed-in product: there is no guest practice path. The API
 verifies a Supabase access token on every request except the health probe, so
 a missing or invalid token is always a 401 rather than an anonymous session.
+
+Importing this module never fails on missing configuration. The check belongs
+at the point of use: the test suite and the CLI tooling import the app without
+Supabase credentials, and a request without them must fail with a clear 503
+rather than a crash while the module loads.
 """
 
 import asyncio
@@ -25,10 +30,16 @@ JWT_ISSUER = os.getenv("SUPABASE_JWT_ISSUER", "").strip() or (
 bearer = HTTPBearer(auto_error=False)
 jwks_client = PyJWKClient(JWKS_URL, cache_jwk_set=True, lifespan=3600) if JWKS_URL else None
 
-if not JWKS_URL or not JWT_ISSUER:
-    raise ValueError(
-        "SUPABASE_URL or explicit JWKS and issuer URLs are required to verify sign-ins."
-    )
+# Set when the API starts without usable credentials, so the health probe can
+# say so instead of every request failing with an opaque error.
+CONFIG_ERROR = (
+    "SUPABASE_URL or explicit JWKS and issuer URLs are required to verify sign-ins."
+)
+
+
+def configured() -> bool:
+    """True when a token can actually be verified."""
+    return bool(JWKS_URL and JWT_ISSUER and jwks_client is not None)
 
 
 async def authenticate_request(
@@ -49,7 +60,7 @@ async def require_token(token: str | None) -> str:
         raise HTTPException(status_code=401, detail="Sign in to use the debate service.")
 
     if jwks_client is None or not JWT_ISSUER:
-        raise HTTPException(status_code=503, detail="Account token verification is not configured.")
+        raise HTTPException(status_code=503, detail=CONFIG_ERROR)
 
     try:
         signing_key = await asyncio.to_thread(

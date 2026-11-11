@@ -16,6 +16,7 @@ from .agents.debate import check_reply, guard_diagnostics, respond_stream
 from .agents.guard import classify_turn, redirect_reply
 from .agents.laya_selector import is_available as laya_available
 from .auth import authenticate_request
+from .auth import configured as auth_configured
 from .local_models import LocalModel
 from .providers import (
     is_available,
@@ -117,6 +118,14 @@ def _analysis_envelope(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # Verdict is signed in only. An API without usable credentials cannot
+    # verify a single learner, so it refuses to serve rather than answering
+    # every practice request with an error.
+    if not auth_configured():
+        raise RuntimeError(
+            "SUPABASE_URL or explicit JWKS and issuer URLs are required to verify sign-ins."
+        )
+
     async def warm_until_loaded() -> None:
         for _ in range(20):
             if await is_loaded():
