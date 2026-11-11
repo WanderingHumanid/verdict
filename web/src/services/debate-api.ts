@@ -118,7 +118,7 @@ export type DebateOptions = {
 };
 
 export type AppCapabilities = {
-  adaptive_tactics_available: boolean;
+  /** True only when the optional Laya checkpoint is installed and enabled. */
   laya_available: boolean;
 };
 
@@ -180,11 +180,8 @@ export async function loadAppCapabilities(): Promise<AppCapabilities> {
   const response = await fetch(apiUrl("/api/health"), { credentials: "omit" });
   if (!response.ok) throw new Error("App status is unavailable.");
   const result = await response.json() as Partial<AppCapabilities>;
-  if (typeof result.adaptive_tactics_available !== "boolean") throw new Error("App status is incomplete.");
-  return {
-    adaptive_tactics_available: result.adaptive_tactics_available,
-    laya_available: result.laya_available === true,
-  };
+  if (typeof result.laya_available !== "boolean") throw new Error("App status is incomplete.");
+  return { laya_available: result.laya_available };
 }
 
 export type AnalysisReport = {

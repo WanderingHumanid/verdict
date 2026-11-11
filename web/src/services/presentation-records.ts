@@ -39,6 +39,15 @@ export async function listPresentationFeedbacks(limit = 20) {
   return (data ?? []) as PresentationFeedback[];
 }
 
+/** Every review saved for one rehearsal, so deleting the rehearsal can clean up its audio. */
+export async function listPresentationFeedbacksForSession(sessionId: string) {
+  const { data, error } = await requireClient().from("presentation_feedbacks")
+    .select("id, audio_path")
+    .eq("session_id", sessionId);
+  if (error) throw error;
+  return (data ?? []) as { id: string; audio_path: string | null }[];
+}
+
 export async function loadPresentationFeedbackForSession(sessionId: string): Promise<PresentationResult | null> {
   const { data, error } = await requireClient().from("presentation_feedbacks")
     .select("transcript, signals, report, audio_path")
@@ -54,7 +63,31 @@ export async function loadPresentationFeedbackForSession(sessionId: string): Pro
     signals: data.signals as DeliverySignals,
     report: data.report as PresentationReport,
     retained: Boolean(data.audio_path),
+    audioPath: (data.audio_path as string | null) ?? null,
   };
+}
+
+/**
+ * A short-lived URL for a retained recording.
+ *
+ * The bucket is private, so the browser cannot read the object directly. A
+ * retained take that the learner can never open would be a promise the product
+ * does not keep; this is the read side of the "keep this recording" choice.
+ */
+export async function createPresentationAudioUrl(audioPath: string, expiresInSeconds = 3600) {
+  const { data, error } = await requireClient().storage
+    .from("presentation-audio")
+    .createSignedUrl(audioPath, expiresInSeconds);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+/** Remove the stored object for one review before its row is deleted. */
+export async function deletePresentationAudio(audioPath: string) {
+  const { error } = await requireClient().storage
+    .from("presentation-audio")
+    .remove([audioPath]);
+  if (error) throw error;
 }
 
 export async function setPresentationAudio(id: string, audioPath: string) {
@@ -97,7 +130,7 @@ export async function uploadPresentationAudio(userId: string, feedbackId: string
 export type DeliveryReview = {
   transcript: Promise<string | null>;
   result: Promise<PresentationResult>;
-  saved: Promise<{ retained: boolean; notice: string }>;
+  saved: Promise<{ retained: boolean; notice: string; audioPath: string | null }>;
 };
 
 export function reviewDeliveryTake(input: {
@@ -141,7 +174,7 @@ export function reviewDeliveryTake(input: {
   });
   const saved = result
     .then((review) => archiveDeliveryReview(input, review))
-    .catch(() => ({ retained: false, notice: "" }));
+    .catch(() => ({ retained: false, notice: "", audioPath: null }));
   return { transcript, result, saved };
 }
 
@@ -153,9 +186,9 @@ async function archiveDeliveryReview(input: {
   userId?: string | null;
   save?: boolean;
   signal?: AbortSignal;
-}, result: PresentationResult): Promise<{ retained: boolean; notice: string }> {
+}, result: PresentationResult): Promise<{ retained: boolean; notice: string; audioPath: string | null }> {
   if (!input.save || !input.userId || input.signal?.aborted) {
-    return { retained: false, notice: "" };
+    return { retained: false, notice: "", audioPath: null };
   }
   try {
     const feedbackId = await savePresentationFeedback({
@@ -166,24 +199,27 @@ async function archiveDeliveryReview(input: {
       report: result.report,
     });
     if (!input.retain) {
-      return { retained: false, notice: "Saved to your learner archive. Audio discarded." };
+      return { retained: false, notice: "Saved to your learner archive. Audio discarded.", audioPath: null };
     }
     try {
-      await uploadPresentationAudio(input.userId, feedbackId, input.file);
+      const audioPath = await uploadPresentationAudio(input.userId, feedbackId, input.file);
       return {
         retained: true,
         notice: "Saved to your learner archive with its recording.",
+        audioPath,
       };
     } catch {
       return {
         retained: false,
         notice: "Saved to your learner archive, but the recording could not be kept. Audio is discarded by default.",
+        audioPath: null,
       };
     }
   } catch {
     return {
       retained: false,
       notice: "Review is ready, but saving failed. It stays in this browser session.",
+      audioPath: null,
     };
   }
 }

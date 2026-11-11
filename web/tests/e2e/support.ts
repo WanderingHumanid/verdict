@@ -73,7 +73,6 @@ export async function mockHealth(page: Page, overrides: Record<string, unknown> 
       json: {
         status: "ready",
         model_available: true,
-        adaptive_tactics_available: true,
         laya_available: false,
         ...overrides,
       },

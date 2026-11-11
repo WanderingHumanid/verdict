@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Check, Cpu, Download, LoaderCircle, LogOut, Trash2 } from "lucide-react";
+import { Check, Cpu, Download, LoaderCircle, LogOut, Trash2 } from "lucide-react";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
 import { cacheApplicationSettings, LOCAL_MODEL_OPTIONS, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
 import { emptyProfile, loadProfile, saveProfile, type LearnerProfile } from "../../services/profiles";
@@ -26,7 +26,6 @@ import "./settings.css";
 type SettingsViewProps = {
   settings: ApplicationSettings;
   onChange: (next: ApplicationSettings) => void;
-  onSignIn: () => void;
   onSignOut: () => Promise<void>;
 };
 
@@ -36,7 +35,7 @@ const EXPERIENCE_OPTIONS: { value: NonNullable<LearnerProfile["experience"]>; la
   { value: "confident", label: "Confident" },
 ];
 
-export function SettingsView({ settings, onChange, onSignIn, onSignOut }: SettingsViewProps) {
+export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProps) {
   const { user } = useAuth();
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [prefs, setPrefs] = useState<LearnerPrefs>(emptyPrefs);
@@ -226,8 +225,8 @@ export function SettingsView({ settings, onChange, onSignIn, onSignOut }: Settin
           <p>Shape your practice room, coach and account in one place.</p>
         </div>
         <div className="settings-account-stamp" aria-live="polite">
-          <span>{user ? "SIGNED IN" : "GUEST PRACTICE"}</span>
-          <b>{user?.email ?? "Settings stay on this device"}</b>
+          <span>SIGNED IN</span>
+          <b>{user?.email ?? "Learner account"}</b>
         </div>
       </header>
 
@@ -246,12 +245,7 @@ export function SettingsView({ settings, onChange, onSignIn, onSignOut }: Settin
             <div className="settings-section-heading">
               <div><h2 id="profile-settings-title">Your profile</h2><p>Keep the basics and delivery privacy choice that shape your account.</p></div>
             </div>
-            {!user ? (
-              <div className="settings-guest-prompt">
-                <div><b>Create a learner profile</b><p>Sign in to save your name, goals, experience and delivery recording preference across devices.</p></div>
-                <button className="settings-inline-action" type="button" onClick={onSignIn}>Sign in <ArrowUpRight size={14} aria-hidden="true" /></button>
-              </div>
-            ) : profileReady ? (
+            {profileReady ? (
               <div className="settings-profile-grid">
                 <label className="settings-field">
                   <span>Name shown in Verdict</span>
@@ -283,9 +277,7 @@ export function SettingsView({ settings, onChange, onSignIn, onSignOut }: Settin
             <div className="settings-section-heading">
               <div><h2 id="practice-settings-title">Your practice</h2><p>These answers tune the suggested opponent, pressure and first cue. You can still change the match before it starts.</p></div>
             </div>
-            {!user ? (
-              <p className="settings-account-note">Practice preferences sync with a learner account. You can still use the setup page to choose a one-off debate.</p>
-            ) : !profileReady ? (
+            {!profileReady ? (
               <p className="settings-loading" role="status"><LoaderCircle size={16} className="spin" /> Loading practice preferences…</p>
             ) : (
               <>
@@ -337,7 +329,7 @@ export function SettingsView({ settings, onChange, onSignIn, onSignOut }: Settin
             <div className="settings-rows">
               <div className="settings-row"><div><h3>Adaptive debate moves</h3><p>Use adaptive tactics when they are available for a turn.</p></div><label className="settings-switch"><span className="visually-hidden">Use adaptive debate moves</span><input type="checkbox" checked={settings.adaptiveTactics} onChange={(event) => updateSettings({ adaptiveTactics: event.target.checked })} /><i aria-hidden="true" /></label></div>
               <div className="settings-row"><div><h3>Use saved practice history</h3><p>Allow short summaries from earlier sessions to guide the opponent. Turn this off to keep past practice out of debate prompts.</p></div><label className="settings-switch"><span className="visually-hidden">Use saved practice history</span><input type="checkbox" checked={settings.usePracticeHistory} onChange={(event) => updateSettings({ usePracticeHistory: event.target.checked })} /><i aria-hidden="true" /></label></div>
-              <div className="settings-row"><div><h3>Stream replies as they are written</h3><p>Show the opponent's reply in the exchange and voice room sentence by sentence. Turn this off to wait for the full, checked reply.</p></div><label className="settings-switch"><span className="visually-hidden">Stream replies as they are written</span><input type="checkbox" checked={settings.streamReplies} onChange={(event) => updateSettings({ streamReplies: event.target.checked })} /><i aria-hidden="true" /></label></div>
+              <div className="settings-row"><div><h3>Reveal replies progressively</h3><p>Typed rounds reveal the opponent's checked reply as it streams; the voice room shows each sentence as it is spoken. Turn this off to show the whole reply at once.</p></div><label className="settings-switch"><span className="visually-hidden">Reveal replies progressively</span><input type="checkbox" checked={settings.streamReplies} onChange={(event) => updateSettings({ streamReplies: event.target.checked })} /><i aria-hidden="true" /></label></div>
               <div className="settings-row settings-row-length"><div><h3>Opponent reply length</h3><p>Choose a concise point or a fuller response.</p></div><div className="reply-options" role="group" aria-label="Opponent reply length"><button type="button" aria-pressed={settings.replyLength === "concise"} className={settings.replyLength === "concise" ? "selected" : ""} onClick={() => updateSettings({ replyLength: "concise" })}>Short</button><button type="button" aria-pressed={settings.replyLength === "standard"} className={settings.replyLength === "standard" ? "selected" : ""} onClick={() => updateSettings({ replyLength: "standard" })}>Standard</button></div></div>
             </div>
           </section>
@@ -391,22 +383,18 @@ export function SettingsView({ settings, onChange, onSignIn, onSignOut }: Settin
             <div className="settings-section-heading">
               <div><h2 id="data-settings-title">Your data</h2><p>Download your archive or remove saved work from this account.</p></div>
             </div>
-            {!user ? <p className="settings-account-note">Sign in to export or remove data saved to an account. Guest sessions remain available in this browser until the session ends.</p> : (
-              <>
-                <div className="settings-data-actions">
-                  <button className="settings-data-export" type="button" onClick={() => void exportArchive()} disabled={exporting}><Download size={16} />{exporting ? "Building archive CSV" : "Download archive CSV"}</button>
-                  <button className={`settings-data-danger${dangerConfirm === "practice" ? " armed" : ""}`} type="button" onClick={() => void removePracticeData()} disabled={dataBusy}><Trash2 size={16} />{dangerConfirm === "practice" ? "Tap again to delete practice data" : "Delete all practice data"}</button>
-                  <button className={`settings-data-danger${dangerConfirm === "account" ? " armed" : ""}`} type="button" onClick={() => void removeAccount()} disabled={dataBusy}><Trash2 size={16} />{dangerConfirm === "account" ? "Tap again to delete my account" : "Delete my account"}</button>
-                </div>
-                <p className="settings-data-note">Practice data includes saved debates, reviews, delivery reports, plans and your topic bank. Deleting your account also removes the sign-in itself. These actions cannot be undone; download your archive first if you want a copy.</p>
-                {dataNotice && <p className="settings-status" role="status">{dataNotice}</p>}
-              </>
-            )}
+            <div className="settings-data-actions">
+              <button className="settings-data-export" type="button" onClick={() => void exportArchive()} disabled={exporting}><Download size={16} />{exporting ? "Building archive CSV" : "Download archive CSV"}</button>
+              <button className={`settings-data-danger${dangerConfirm === "practice" ? " armed" : ""}`} type="button" onClick={() => void removePracticeData()} disabled={dataBusy}><Trash2 size={16} />{dangerConfirm === "practice" ? "Tap again to delete practice data" : "Delete all practice data"}</button>
+              <button className={`settings-data-danger${dangerConfirm === "account" ? " armed" : ""}`} type="button" onClick={() => void removeAccount()} disabled={dataBusy}><Trash2 size={16} />{dangerConfirm === "account" ? "Tap again to delete my account" : "Delete my account"}</button>
+            </div>
+            <p className="settings-data-note">Practice data includes saved debates, reviews, delivery reports, plans and your topic bank. Deleting your account also removes the sign-in itself. These actions cannot be undone; download your archive first if you want a copy.</p>
+            {dataNotice && <p className="settings-status" role="status">{dataNotice}</p>}
           </section>
 
           <footer className="settings-footer">
-            <p className={notice ? "has-notice" : ""} role="status">{notice || (user ? "Save profile, practice preferences, coach and appearance changes together." : "Appearance and coach changes save on this device automatically.")}</p>
-            {user && <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{saving ? "Saving" : "Save all settings"}</button>}
+            <p className={notice ? "has-notice" : ""} role="status">{notice || "Save profile, practice preferences, coach and appearance changes together."}</p>
+            <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{saving ? "Saving" : "Save all settings"}</button>
           </footer>
         </div>
       </div>

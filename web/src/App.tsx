@@ -157,7 +157,6 @@ function Header({
   onAccount,
   onSettings,
   accountLabel,
-  showNav = true,
   showCta = true,
 }: {
   onHome: () => void;
@@ -165,9 +164,10 @@ function Header({
   onAccount: () => void;
   onSettings: () => void;
   accountLabel: string;
-  showNav?: boolean;
   showCta?: boolean;
 }) {
+  // Every practice screen is signed in, so this header carries only real
+  // destinations. The public overview keeps its own marketing navigation.
   return (
     <header className="site-header">
       <div className="site-header-inner">
@@ -176,12 +176,6 @@ function Header({
           <span>VERDICT<span className="brand-period">.</span></span>
         </button>
         <div className="header-actions">
-          {showNav && (
-            <nav className="desktop-nav" aria-label="Main navigation">
-              <a href="#how-it-works">The format</a>
-              <a href="#opponents">Opponents</a>
-            </nav>
-          )}
           <button className="header-account-link" onClick={onSettings}>Settings</button>
           <button className="header-account-link" onClick={onAccount}>{accountLabel}</button>
           {showCta && (
@@ -193,12 +187,6 @@ function Header({
           )}
         </div>
       </div>
-      {showNav && (
-        <nav className="mobile-nav" aria-label="Main navigation">
-          <a href="#how-it-works">The format</a>
-          <a href="#opponents">Opponents</a>
-        </nav>
-      )}
     </header>
   );
 }
@@ -299,6 +287,19 @@ function viewFromHash(): View {
   const hash = window.location.hash.replace("#/", "").replace("#", "");
   if (SETTINGS_SECTION_IDS.has(hash)) return "settings";
   return (HASH_VIEWS as string[]).includes(hash) ? (hash as View) : "landing";
+}
+
+/**
+ * The view a hash change asks for, or null when the hash names no route.
+ *
+ * An unreadable hash must not throw a signed-in learner back onto the public
+ * overview: a stale bookmark such as `#how-it-works` keeps the current screen.
+ */
+function routeFromHash(): View | null {
+  const hash = window.location.hash.replace("#/", "").replace("#", "");
+  if (!hash) return "landing";
+  if (SETTINGS_SECTION_IDS.has(hash)) return "settings";
+  return (HASH_VIEWS as string[]).includes(hash) ? (hash as View) : null;
 }
 
 function isPasswordRecoveryCallback() {
@@ -508,7 +509,12 @@ export default function App() {
     [persona],
   );
   const activeTopic = customTopic.trim() || topicChoice;
-  const motionTitles = bankTopics.length > 0 ? bankTopics.map((t) => t.title) : starterTopics;
+  // The saved bank and the curated starter motions are one list: a learner who
+  // has saved a motion must not lose every built-in topic from setup.
+  const motionTitles = useMemo(() => {
+    const saved = bankTopics.map((topic) => topic.title);
+    return [...saved, ...starterTopics].filter((title, index, all) => all.indexOf(title) === index);
+  }, [bankTopics]);
   const learnerTurns = messages.filter((message) => message.speaker === "learner");
   const totalWords = learnerTurns.reduce(
     (count, message) => count + message.content.trim().split(/\s+/).filter(Boolean).length,
@@ -563,7 +569,8 @@ export default function App() {
     const initial = viewFromHash();
     if (initial !== view) setView(initial);
     const onHash = () => {
-      const next = viewFromHash();
+      const next = routeFromHash();
+      if (next === null) return;
       setView((current) => (current === next ? current : next));
     };
     window.addEventListener("hashchange", onHash);
@@ -636,9 +643,12 @@ export default function App() {
       setView(authDestination);
       rememberAuthDestination(null);
     } else if (view === "landing" || view === "auth") {
-      setView(theme === "new" || isOnboardingDone(user.id) ? "home" : "onboarding");
+      // Onboarding is a one-time, per-account step. It must not depend on the
+      // visual theme: the default theme is the new one, so a theme check
+      // silently skipped the whole setup for every default learner.
+      setView(isOnboardingDone(user.id) ? "home" : "onboarding");
     }
-  }, [authLoading, authRecoveryFlow, user, prefsReady, theme, view, authDestination]);
+  }, [authLoading, authRecoveryFlow, user, prefsReady, view, authDestination]);
 
   useEffect(() => {
     if (authLoading || user || !requiresAccount(view)) return;
@@ -1288,6 +1298,12 @@ export default function App() {
           setDeliveryLoading(false);
         }
       });
+    // Storage resolves after the score, so the verdict learns the recording was
+    // kept (and where) without making the scorecard wait for the upload.
+    void review.saved.then(({ retained, audioPath }) => {
+      if (controller.signal.aborted || !retained || !audioPath) return;
+      setDeliveryResult((current) => (current ? { ...current, retained: true, audioPath } : current));
+    });
     return { transcript: review.transcript, result };
   }
 
@@ -1606,7 +1622,9 @@ export default function App() {
     // A spoken round ends inside the voice room, not by dropping the learner
     // back into the typed arena: the room offers the closing take itself.
     const askInRoom = Boolean(voiceOpen) && !options?.closingHandled && learnerTurns.length > 0;
-    setEndedAt(Date.now());
+    // The round ends once. The voice path calls this again after the closing
+    // take, so overwriting the timestamp would bill the recording to the debate.
+    setEndedAt((current) => current || Date.now());
     abortRef.current?.abort();
     reviewAbortRef.current?.abort();
     deliveryAbortRef.current?.abort();
@@ -2071,7 +2089,7 @@ export default function App() {
         {view === "settings" && (
           <motion.div key="settings" className="app-shell-room" {...pageMotion}>
             <Suspense fallback={<div className="inline-notice" role="status">Loading settings…</div>}>
-              <SettingsView settings={appSettings} onChange={updateApplicationSettings} onSignIn={() => setView("auth")} onSignOut={handleSignOut} />
+              <SettingsView settings={appSettings} onChange={updateApplicationSettings} onSignOut={handleSignOut} />
             </Suspense>
           </motion.div>
         )}
@@ -2372,7 +2390,7 @@ export default function App() {
               </aside>
 
               <section className="transcript-panel" role="region" aria-label="Live debate transcript">
-                <div className="transcript-heading"><div><h2>The debate</h2>{continuation && <p>Earlier turns from your archive are part of this conversation.</p>}</div><div className="transcript-heading-actions"><button type="button" className={`stream-toggle${streamReplies ? " is-on" : ""}`} aria-pressed={streamReplies} onClick={() => setStreamReplies((value) => !value)} title="This session only: show the reply sentence by sentence as it is written. Turn off to wait for the full, checked reply.">{streamReplies ? "Live reply" : "Full reply"}</button>{streamReplies !== appSettings.streamReplies && <button type="button" className="stream-save" onClick={() => rememberStreamReplies(streamReplies)} title="Save this as your default for future rounds">Remember</button>}<span className="round-counter"><span>TURN</span> {Math.max(1, learnerTurns.length).toString().padStart(2, "0")}</span></div></div>
+                <div className="transcript-heading"><div><h2>The debate</h2>{continuation && <p>Earlier turns from your archive are part of this conversation.</p>}</div><div className="transcript-heading-actions"><button type="button" className={`stream-toggle${streamReplies ? " is-on" : ""}`} aria-pressed={streamReplies} onClick={() => setStreamReplies((value) => !value)} title="This session only: reveal the reply progressively once it has been checked. Turn off to show the whole reply at once.">{streamReplies ? "Reveal reply" : "Whole reply"}</button>{streamReplies !== appSettings.streamReplies && <button type="button" className="stream-save" onClick={() => rememberStreamReplies(streamReplies)} title="Save this as your default for future rounds">Remember</button>}<span className="round-counter"><span>TURN</span> {Math.max(1, learnerTurns.length).toString().padStart(2, "0")}</span></div></div>
                 <AnimatePresence initial={false}>
                   {cueVisible && (
                     <motion.div
@@ -2739,7 +2757,7 @@ export default function App() {
                       <span className="verdict-delivery-action">{deliveryLoading ? "REVIEWING" : deliveryResult ? judgeLoading ? "UPDATING" : judgeError ? "RETRY SCORE" : judge ? "FINAL SCORE READY" : "REVIEW TAKE" : "COMPLETE FINAL SCORE"}</span>
                     </summary>
                     <div className="delivery-body">
-                      <p className="analysis-intro">Record or upload a closing take. Pace, fillers, and pauses are observable patterns with timestamps, not diagnoses. Your audio is discarded after the review.</p>
+                      <p className="analysis-intro">Record or upload a closing take. Pace, fillers, and pauses are observable patterns with timestamps, not diagnoses. Your audio is discarded after the review unless you keep it.</p>
                       <Suspense fallback={<div className="inline-notice" role="status">Loading delivery review…</div>}>
                         <PresentationRoom key={`${recordId ?? "new"}-${deliveryResult ? "saved" : "empty"}`} topic={activeTopic} sessionId={recordId} compact model={appSettings.model} initialResult={deliveryResult} onResult={(next) => { setDeliveryError(""); setDeliveryResult(next); void runJudge(analysis, next); }} />
                       </Suspense>

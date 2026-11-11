@@ -1,4 +1,5 @@
 import type { AnalysisReport, DebateMessage, DebateOptions, JudgeVerdict } from "./debate-api";
+import { deletePresentationAudio, listPresentationFeedbacksForSession } from "./presentation-records";
 import { supabase } from "../features/auth/supabase";
 
 export type DebateRecord = {
@@ -147,6 +148,13 @@ export async function deleteDebateAnalysis(sessionId: string) {
 }
 
 export async function deleteDebateRecord(sessionId: string) {
+  // Audio in the private bucket has no cascade: deleting the row would strand
+  // a retained recording the learner can never open or remove.
+  const feedbacks = await listPresentationFeedbacksForSession(sessionId).catch(() => []);
+  for (const feedback of feedbacks) {
+    if (!feedback.audio_path) continue;
+    await deletePresentationAudio(feedback.audio_path).catch(() => undefined);
+  }
   const { error } = await requireClient()
     .from("debate_sessions")
     .delete()

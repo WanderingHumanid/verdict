@@ -56,7 +56,6 @@ test("switching the local model reaches the next health check and debate turn", 
       json: {
         status: "ready",
         model_available: true,
-        adaptive_tactics_available: true,
         laya_available: false,
       },
     });

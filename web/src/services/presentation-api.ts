@@ -17,6 +17,8 @@ export type PresentationReport = {
 export type PresentationResult = {
   transcript: string; segments: PresentationSegment[]; signals: DeliverySignals;
   report: PresentationReport; retained: boolean;
+  /** The private-bucket path when the learner kept the recording. */
+  audioPath?: string | null;
 };
 
 /** The transcript and measured signals, before the model coaches delivery. */

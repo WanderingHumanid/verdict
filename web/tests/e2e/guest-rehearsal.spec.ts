@@ -328,7 +328,6 @@ test("a missing model is explained instead of leaving the room silent", async ({
         model_available: false,
         model_loaded: false,
         transcription: "ready",
-        adaptive_tactics_available: true,
         laya_available: false,
       },
     }),

@@ -4,7 +4,7 @@ import { EmptyCueArt } from "../../components/CueArt";
 import { MarkdownText } from "../../components/Markdown";
 import { deleteDebateRecord, listDebateRecords, loadDebateAnalysis, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
 import { loadAppCapabilities, type AnalysisReport, type JudgeVerdict } from "../../services/debate-api";
-import { listPresentationFeedbacks, loadPresentationFeedbackForSession, type PresentationFeedback } from "../../services/presentation-records";
+import { listPresentationFeedbacks, loadPresentationFeedbackForSession, createPresentationAudioUrl, type PresentationFeedback } from "../../services/presentation-records";
 import type { PresentationResult } from "../../services/presentation-api";
 import { requestPlan } from "../../services/plan-api";
 import { completePlanDrill, listLearningPlans, listPlanDrillCompletions, loadSessionDigests, saveLearningPlan, uncompletePlanDrill, type StoredPlan } from "../../services/plan-records";
@@ -118,6 +118,37 @@ const DIMENSION_LABELS: Record<string, string> = {
 
 function opponentName(key: string) {
   return personas.find((person) => person.key === key)?.name ?? "Your opponent";
+}
+
+/**
+ * The kept recording for an archived review.
+ *
+ * Retention is a learner choice, so a kept take must be reachable later: the
+ * bucket is private, so the component asks for a short-lived signed link.
+ */
+function ArchivedRecording({ delivery }: { delivery: PresentationResult }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const audioPath = delivery.audioPath ?? null;
+
+  useEffect(() => {
+    if (!delivery.retained || !audioPath) return;
+    let active = true;
+    void createPresentationAudioUrl(audioPath)
+      .then((signed) => { if (active) setUrl(signed); })
+      .catch(() => { if (active) setError("The kept recording could not be opened right now."); });
+    return () => { active = false; };
+  }, [delivery.retained, audioPath]);
+
+  if (!delivery.retained) return <p className="record-detail-empty">Audio was discarded after this review.</p>;
+  if (error) return <p className="archive-partial">{error}</p>;
+  if (!url) return <p className="record-detail-empty">Opening the kept recording…</p>;
+  return (
+    <div className="archive-recording">
+      <audio controls src={url} aria-label="Your kept delivery recording" />
+      <a href={url} download target="_blank" rel="noreferrer"><Download size={14} aria-hidden="true" /> Download recording</a>
+    </div>
+  );
 }
 
 function formatDate(value: string) {
@@ -332,7 +363,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     setLayaStatus("checking");
     void loadAppCapabilities()
       .then((capabilities) => {
-        if (active) setLayaStatus(capabilities.adaptive_tactics_available ? "available" : "unavailable");
+        // The built-in policy always runs; only Laya is optional. Reading the
+        // policy flag here would claim Laya is installed when it is not.
+        if (active) setLayaStatus(capabilities.laya_available ? "available" : "unavailable");
       })
       .catch(() => { if (active) setLayaStatus("unknown"); });
     return () => { active = false; };
@@ -995,7 +1028,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                   {planHasNewerPractice && <p className="analysis-plan-stale">You have a newer saved rehearsal. <button type="button" className="dash-text-link" onClick={() => void buildPlan()} disabled={planLoading}>{planLoading ? "Updating…" : "Update plan"}</button></p>}
                   <button type="button" className="dash-text-link" onClick={() => selectTab("plan")}>Track drills and milestones <ArrowRight size={14} aria-hidden="true" /></button>
                 </> : <div className="analysis-plan-empty">
-                  <p>{user ? "Build a practice plan from your goals and saved reviews, with specific drills and a four-week rhythm." : "Sign in to save a personal practice plan and track your progress across sessions."}</p>
+                  <p>Build a practice plan from your goals and saved reviews, with specific drills and a four-week rhythm.</p>
                   <button className="button button-light" type="button" onClick={() => void buildPlan()} disabled={!user || planLoading}>{planLoading ? "Building plan…" : "Build my plan"} <Sparkles size={14} /></button>
                 </div>}
                 {planError && <div className="archive-error" role="alert">{planError}</div>}
@@ -1263,12 +1296,12 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               <div className="app-setting-copy">
                 <span className="app-setting-icon"><AudioLines size={17} /></span>
                 <div>
-                  <h3>Stream replies as they are written</h3>
-                  <p>Show the opponent's reply in the debate exchange and voice room sentence by sentence. Turn this off to wait for the full, checked reply.</p>
+                  <h3>Reveal replies progressively</h3>
+                  <p>Typed rounds show the opponent's checked reply in the exchange as it is revealed. The voice room shows each sentence as it is spoken. Turn this off to show the whole reply at once.</p>
                   <p className="app-setting-status">You can change this for one session inside the debate room.</p>
                 </div>
               </div>
-              <label className="app-switch" aria-label="Stream replies as they are written">
+              <label className="app-switch" aria-label="Reveal replies progressively">
                 <input
                   type="checkbox"
                   checked={appSettings.streamReplies}
@@ -1388,7 +1421,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             {!loading && !error && records.length === 0 && (
               <div className="archive-empty">
                 <EmptyCueArt label="No saved rehearsals yet" />
-                <div><b>{newTheme ? "Your first review starts with a debate." : "Your record starts with the next debate."}</b><p>{user ? "Start a debate and its transcript will appear here." : "Guest debates can be reviewed when you finish. Sign in to keep transcripts in this archive."}</p></div>
+                <div><b>{newTheme ? "Your first review starts with a debate." : "Your record starts with the next debate."}</b><p>Start a debate and its transcript will appear here.</p></div>
                 <button className="button button-dark" onClick={onStart}>{newTheme ? "Start a debate" : "Open the prompt book"} <ArrowUpRight size={15} /></button>
               </div>
             )}
@@ -1450,6 +1483,18 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               ))}
               {selected.turns.length === 0 && <p className="record-detail-empty">This rehearsal has no saved turns.</p>}
             </div>
+            {selected.delivery && (
+              <section className="archive-delivery">
+                <span>DELIVERY TAKE</span>
+                <ArchivedRecording delivery={selected.delivery} />
+                <p>
+                  {selected.delivery.signals.wpm} wpm · {selected.delivery.signals.filler_count} filler
+                  {selected.delivery.signals.filler_count === 1 ? "" : "s"} ·{" "}
+                  {selected.delivery.signals.pause_count} pause
+                  {selected.delivery.signals.pause_count === 1 ? "" : "s"}
+                </p>
+              </section>
+            )}
             {selected.analysis && <section className="archive-analysis">
               <span>CASE REVIEW</span>
               {selected.verdict && (

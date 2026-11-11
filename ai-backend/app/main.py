@@ -203,7 +203,6 @@ async def health(model: LocalModel | None = None) -> dict[str, str | bool]:
             "model_available": available,
             "model_loaded": loaded,
             "transcription": "ready" if transcription_available() else "unavailable",
-            "adaptive_tactics_available": True,
             "laya_available": laya_available(),
         }
 

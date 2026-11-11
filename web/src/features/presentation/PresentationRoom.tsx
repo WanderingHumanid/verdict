@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Mic, RotateCcw, Sparkles, Square, Upload } from "lucide-react";
+import { Download, LoaderCircle, Mic, RotateCcw, Sparkles, Square, Upload } from "lucide-react";
 import { useAuth } from "../auth/AuthProvider";
 import { MicCueArt } from "../../components/CueArt";
 import { DEFAULT_LOCAL_MODEL, type LocalModel } from "../../services/app-settings";
 import type { PresentationResult } from "../../services/presentation-api";
-import { reviewDeliveryTake, type DeliveryTake } from "../../services/presentation-records";
+import { createPresentationAudioUrl, reviewDeliveryTake, type DeliveryTake } from "../../services/presentation-records";
 import { loadProfile } from "../../services/profiles";
 import "./presentation.css";
 
@@ -49,6 +49,7 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState<PresentationResult | null>(initialResult);
   const [retain, setRetain] = useState(false);
+  const [keptUrl, setKeptUrl] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -80,6 +81,19 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
+
+  // A retained take lives in a private bucket with no public URL, so open a
+  // short-lived signed link rather than claiming it is in the archive unseen.
+  useEffect(() => {
+    let active = true;
+    setKeptUrl("");
+    const path = result?.retained ? result.audioPath : null;
+    if (!path) return () => { active = false; };
+    void createPresentationAudioUrl(path)
+      .then((url) => { if (active) setKeptUrl(url); })
+      .catch(() => { if (active) setKeptUrl(""); });
+    return () => { active = false; };
+  }, [result?.retained, result?.audioPath]);
 
   useEffect(() => {
     if (!user) {
@@ -196,12 +210,12 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
       onResult?.(out);
       // Archiving (including the optional audio upload) finishes in the
       // background, so the score appears before storage does.
-      void review.saved.then(({ retained, notice: saveNotice }) => {
+      void review.saved.then(({ retained, notice: saveNotice, audioPath }) => {
         setNotice(saveNotice);
         if (retained) {
           setResult((current) =>
             current && current.transcript === out.transcript
-              ? { ...current, retained: true }
+              ? { ...current, retained: true, audioPath }
               : current,
           );
         }
@@ -246,6 +260,15 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
         )}
         {!file && !result && !recording && <MicCueArt label="Record or upload a take to begin" />}
         {previewUrl && <audio ref={audioRef} className="present-audio" controls src={previewUrl} />}
+        {result?.retained && keptUrl && (
+          <div className="present-kept">
+            <audio className="present-audio" controls src={keptUrl} aria-label="Your kept recording" />
+            <a className="present-download" href={keptUrl} download target="_blank" rel="noreferrer">
+              <Download size={14} aria-hidden="true" /> Download kept recording
+            </a>
+          </div>
+        )}
+        {result?.retained && !keptUrl && <p className="present-hint">Kept in your private archive; opening the recording…</p>}
         {error && <div className="analysis-error" role="alert">{error}</div>}
         {notice && <div className="inline-notice" role="status">{notice}</div>}
       </div>
@@ -278,7 +301,7 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
             </article>
           ))}
         </div>
-        <p className="analysis-limit">Coaching estimate from an AI model, based on this recording only. Delivery states are observable patterns, not diagnoses. Audio discarded after review{result.retained ? "" : " — not retained"}.</p>
+        <p className="analysis-limit">Coaching estimate from an AI model, based on this recording only. Delivery states are observable patterns, not diagnoses. {result.retained ? "Kept in your private archive." : "Audio discarded after review."}</p>
         <button className="button button-light" onClick={() => { pick(null); setRecSecs(0); }}><RotateCcw size={15} /> Try another take</button>
       </>}
     </section>

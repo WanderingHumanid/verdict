@@ -52,7 +52,7 @@ def test_a_rate_limited_response_keeps_the_privacy_headers(monkeypatch):
     assert limited.headers["cache-control"] == "no-store"
 
 
-def test_health_separates_the_policy_from_optional_laya(monkeypatch):
+def test_health_reports_only_the_optional_laya_flag(monkeypatch):
     async def ready():
         return True
 
@@ -62,5 +62,7 @@ def test_health_separates_the_policy_from_optional_laya(monkeypatch):
     monkeypatch.setattr(main, "laya_available", lambda: False)
 
     health = asyncio.run(main.health())
-    assert health["adaptive_tactics_available"] is True
+    # The built-in policy always runs, so it is not a capability to report;
+    # only Laya is optional and only its real state may be published.
+    assert "adaptive_tactics_available" not in health
     assert health["laya_available"] is False

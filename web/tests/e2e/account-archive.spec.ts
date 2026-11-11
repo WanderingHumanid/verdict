@@ -76,7 +76,7 @@ async function mockSupabase(page: Page) {
   await page.route("**/auth/v1/**", (route) => route.fulfill({ json: {} }));
   await page.route("**/api/health*", (route) =>
     route.fulfill({
-      json: { status: "ready", adaptive_tactics_available: true, laya_available: false },
+      json: { status: "ready", laya_available: false },
     }),
   );
 }
@@ -148,6 +148,42 @@ test("a guest deep link to the archive offers sign-in instead of the private vie
   await expect(page.locator("#welcome-title")).toBeVisible();
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page).toHaveURL(/#\/auth$/);
+});
+
+test("an unreadable hash keeps a signed-in learner on their own screen", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await goToHome(page);
+
+  // A stale bookmark such as the old marketing anchors must not drop a
+  // signed-in learner back onto the public overview.
+  await page.evaluate(() => {
+    window.location.hash = "#how-it-works";
+  });
+
+  await expect(page.locator("#programme-title")).toBeVisible();
+  await expect(page.locator("#welcome-title")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Log in" })).toHaveCount(0);
+});
+
+test("setup keeps the curated motions when a learner has saved one", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await page.route("**/rest/v1/custom_topics*", (route) =>
+    route.fulfill({
+      json: [
+        { id: "topic-1", title: "Should the library stay open later?", domain: null, user_id: USER_ID },
+      ],
+    }),
+  );
+  await goToHome(page);
+
+  await page.getByRole("button", { name: "Set up debate" }).first().click();
+  await expect(page.getByRole("heading", { name: /Set up your debate/ })).toBeVisible();
+
+  // The learner's own topic leads, and the built-in bank is still offered.
+  await expect(page.getByRole("radio", { name: /Should the library stay open later\?/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Should social platforms verify every user\?/ })).toBeVisible();
 });
 
 test("opening the account with no saved app settings keeps a classic learner classic", async ({ page }) => {
