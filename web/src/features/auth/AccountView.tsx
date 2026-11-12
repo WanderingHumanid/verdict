@@ -35,6 +35,7 @@ import {
   type LearnerPrefs,
 } from "../../services/learner-prefs";
 import { useAuth } from "./AuthProvider";
+import { PasswordChange } from "./PasswordChange";
 import "./account.css";
 
 type TabKey = "archive" | "progress" | "plan" | "settings";
@@ -1377,6 +1378,16 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             </button>
           </div>
           {appSettingsNotice && <div className="inline-notice" role="status">{appSettingsNotice}</div>}
+        </section>
+
+        <section className="account-settings-block" aria-labelledby="account-security-heading">
+          <div className="archive-heading">
+            <div>
+              <h2 id="account-security-heading">Account security</h2>
+              <p>Change the password you sign in with. Your email and saved work stay as they are.</p>
+            </div>
+          </div>
+          <PasswordChange />
         </section>
 
         <section className="account-data" aria-labelledby="account-data-heading">

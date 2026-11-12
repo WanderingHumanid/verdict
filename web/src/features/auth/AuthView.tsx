@@ -3,17 +3,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { supabase, supabaseConfigured } from "./supabase";
+import { passwordSchema } from "./password-policy";
 import "./auth.css";
 
 type AuthMode = "sign-in" | "sign-up";
 
 const emailSchema = z.string().trim().min(1, "Enter your email address.").max(254, "Email addresses must be 254 characters or fewer.").email("Enter a valid email address.");
-const passwordSchema = z.string()
-  .min(12, "Use at least 12 characters.")
-  .max(72, "Use 72 characters or fewer.")
-  .regex(/[a-z]/, "Add a lowercase letter.")
-  .regex(/[A-Z]/, "Add an uppercase letter.")
-  .regex(/[0-9]/, "Add a number.");
 
 /**
  * Where a password-reset email should land.

@@ -21,6 +21,7 @@ import {
 } from "../../services/learner-prefs";
 import { difficultyFor, personaFor } from "../debate-catalog";
 import { useAuth } from "../auth/AuthProvider";
+import { PasswordChange } from "../auth/PasswordChange";
 import "./settings.css";
 
 type SettingsViewProps = {
@@ -246,6 +247,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
           <a href="#settings-coach">Debate coach</a>
           <a href="#settings-model">Local model</a>
           <a href="#settings-appearance">Appearance</a>
+          <a href="#settings-security">Account security</a>
           <a href="#settings-data">Your data</a>
         </nav>
 
@@ -386,6 +388,13 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
                 </button>
               ))}
             </div>
+          </section>
+
+          <section className="settings-section" id="settings-security" aria-labelledby="security-settings-title">
+            <div className="settings-section-heading">
+              <div><h2 id="security-settings-title">Account security</h2><p>Change the password you sign in with. Your email and saved work stay as they are.</p></div>
+            </div>
+            <PasswordChange />
           </section>
 
           <section className="settings-section settings-data-section" id="settings-data" aria-labelledby="data-settings-title">

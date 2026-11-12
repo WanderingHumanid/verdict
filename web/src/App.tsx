@@ -192,6 +192,7 @@ const SETTINGS_SECTION_IDS = new Set([
   "settings-coach",
   "settings-model",
   "settings-appearance",
+  "settings-security",
   "settings-data",
 ]);
 
