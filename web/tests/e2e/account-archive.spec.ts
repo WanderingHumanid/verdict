@@ -87,13 +87,14 @@ test("an unfinished round is not discarded without asking", async ({ page }) => 
   await goToHome(page);
 
   // A saved snapshot with a learner turn in it.
-  await page.evaluate(() => {
+  await page.evaluate((uid) => {
     window.sessionStorage.setItem(
       "verdict-arena-snapshot",
       JSON.stringify({
         messages: [
           { id: "m1", speaker: "learner", content: "Schools should ban phones during lessons." },
         ],
+        ownerId: uid,
         draft: "",
         secondsLeft: 240,
         duration: 5,
@@ -108,7 +109,7 @@ test("an unfinished round is not discarded without asking", async ({ page }) => 
         savedAt: Date.now(),
       }),
     );
-  });
+  }, USER_ID);
   await page.reload();
   await expect(page.getByText("REHEARSAL IN PROGRESS")).toBeVisible();
 

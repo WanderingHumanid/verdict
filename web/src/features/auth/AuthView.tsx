@@ -15,12 +15,42 @@ const passwordSchema = z.string()
   .regex(/[A-Z]/, "Add an uppercase letter.")
   .regex(/[0-9]/, "Add a number.");
 
-function getAuthMessage(message: string) {
-  const normalized = message.toLowerCase();
+/**
+ * Where a password-reset email should land.
+ *
+ * The reset link has to come back to a route that opens the new-password form.
+ * Sending it to the bare origin dropped the learner on the public page with
+ * their session restored and no way to set a password.
+ */
+function resetRedirectTo(base: string) {
+  try {
+    const url = new URL(base);
+    url.searchParams.set("next", "recovery");
+    return url.toString();
+  } catch {
+    return base;
+  }
+}
+
+function authErrorText(error: unknown) {
+  if (!(error instanceof Error)) return "unknown";
+  // Supabase puts the useful reason in `code` when the message is generic:
+  // "Signups not allowed for this instance" carries `signup_disabled`.
+  const code = "code" in error && typeof error.code === "string" ? ` ${error.code}` : "";
+  return `${error.message}${code}`;
+}
+
+function getAuthMessage(error: unknown) {
+  const normalized = authErrorText(error).toLowerCase();
   if (normalized.includes("invalid login credentials")) return "That email and password do not match. Check them and try again.";
-  if (normalized.includes("email not confirmed")) return "Verify your email from the link we sent, then sign in.";
-  if (normalized.includes("already registered") || normalized.includes("already been registered")) return "If this email already has an account, sign in instead. You can also check your inbox for a verification link.";
-  if (normalized.includes("rate limit") || normalized.includes("too many requests")) return "Too many attempts in a short time. Wait a little, then try again.";
+  if (normalized.includes("email not confirmed")) return "Verify your email from the link we sent, then sign in. If it never arrived, send a new one below.";
+  if (normalized.includes("already registered") || normalized.includes("already been registered") || normalized.includes("user_already_exists")) return "If this email already has an account, sign in instead. You can also check your inbox for a verification link.";
+  if (normalized.includes("rate limit") || normalized.includes("too many requests") || normalized.includes("over_email_send_rate_limit")) return "Too many attempts in a short time. Wait a little, then try again.";
+  // A provider policy is not a connection problem, and telling the learner to
+  // check their network sends them retrying something that cannot succeed.
+  if ((normalized.includes("signup") && normalized.includes("disabled")) || normalized.includes("signups not allowed")) return "New accounts are not being accepted on this site right now.";
+  if (normalized.includes("weak password") || normalized.includes("password should")) return "That password was rejected. Use at least 12 characters with an uppercase letter, a lowercase letter, and a number.";
+  if (normalized.includes("unable to validate email") || normalized.includes("invalid email")) return "That email address was rejected. Check it and try again.";
   return "We could not complete that request. Check your connection and try again.";
 }
 
@@ -39,6 +69,8 @@ export function AuthView({
   purpose,
   initialMode = "sign-in",
   initialRecovering = false,
+  initialLinkError = null,
+  initialLinkKind = "verification",
   redirectTo,
   onRecoveryChange,
   onBack,
@@ -46,6 +78,9 @@ export function AuthView({
   purpose?: "voice" | null;
   initialMode?: AuthMode;
   initialRecovering?: boolean;
+  initialLinkError?: string | null;
+  /** Which email a failed link should offer to send again. */
+  initialLinkKind?: "recovery" | "verification";
   redirectTo: string;
   onRecoveryChange: (recovering: boolean) => void;
   onBack: () => void;
@@ -58,6 +93,12 @@ export function AuthView({
   const [visiblePassword, setVisiblePassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  // The reason a provider link did not open. It explains the arrival, so it
+  // clears once the learner starts working in the form.
+  const [linkError, setLinkError] = useState(initialLinkError ?? "");
+  // Set when sign-in failed because the address was never confirmed: the
+  // error copy promises a resend, so the control has to be there.
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [notice, setNotice] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -108,7 +149,9 @@ export function AuthView({
         if (authError) throw authError;
       }
     } catch (authError) {
-      setError(getAuthMessage(authError instanceof Error ? authError.message : "unknown"));
+      const text = authErrorText(authError).toLowerCase();
+      setError(getAuthMessage(authError));
+      setNeedsVerification(/email[_ ]not[_ ]confirmed/.test(text));
     } finally {
       setSubmitting(false);
     }
@@ -129,17 +172,22 @@ export function AuthView({
       });
       if (authError) throw authError;
     } catch (authError) {
-      setError(getAuthMessage(authError instanceof Error ? authError.message : "unknown"));
+      setError(getAuthMessage(authError));
       setSubmitting(false);
     }
   }
 
   useEffect(() => {
     if (!supabase) return;
+    // supabase-js resolves the recovery token while the app is booting, so the
+    // PASSWORD_RECOVERY event can fire before this form has mounted. The
+    // `initialRecovering` prop covers that case; this listener covers the one
+    // where the form is already on screen.
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") {
         setRecovering(true);
         onRecoveryChange(true);
+        setLinkError("");
         setError("");
         setNotice("");
       }
@@ -172,7 +220,7 @@ export function AuthView({
       setPassword("");
       setConfirmation("");
     } catch (authError) {
-      setError(getAuthMessage(authError instanceof Error ? authError.message : "unknown"));
+      setError(getAuthMessage(authError));
     } finally {
       setSubmitting(false);
     }
@@ -181,6 +229,8 @@ export function AuthView({
   function changeMode(nextMode: AuthMode) {
     setMode(nextMode);
     setError("");
+    setLinkError("");
+    setNeedsVerification(false);
     setNotice("");
     setFieldErrors({});
     setPassword("");
@@ -189,6 +239,7 @@ export function AuthView({
 
   async function sendReset() {
     setError("");
+    setLinkError("");
     setNotice("");
     const parsed = emailSchema.safeParse(email);
     if (!parsed.success) {
@@ -202,12 +253,52 @@ export function AuthView({
     setSubmitting(true);
     try {
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(parsed.data, {
-        redirectTo: window.location.origin,
+        // Recovery is landed on a dedicated route so the new-password form is
+        // the destination rather than a page the learner has to go looking for.
+        redirectTo: resetRedirectTo(redirectTo),
       });
       if (resetError) throw resetError;
-      setNotice("Check your inbox for a password reset link, then sign in with the new password.");
+      setNotice("Check your inbox for a password reset link. It opens straight into a page where you choose a new password.");
     } catch (authError) {
-      setError(getAuthMessage(authError instanceof Error ? authError.message : "unknown"));
+      setError(getAuthMessage(authError));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  /**
+   * Ask for a fresh verification email.
+   *
+   * An expired confirmation link is otherwise a dead end: the account exists,
+   * the learner cannot confirm it, and no control in the form offered a way
+   * forward. Resending is that way forward.
+   */
+  async function resendVerification() {
+    setError("");
+    setNotice("");
+    const parsed = emailSchema.safeParse(email);
+    if (!parsed.success) {
+      setFieldErrors({ email: parsed.error.issues[0].message });
+      return;
+    }
+    if (!supabase) {
+      setError("Account access is not configured on this site. Try again later or contact the site owner.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      // The overload that names an address takes no redirect option; sending
+      // both is a type error, and the provider rejects the request.
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: parsed.data,
+      });
+      if (resendError) throw resendError;
+      setLinkError("");
+      setNeedsVerification(false);
+      setNotice("A new verification link is on its way. It replaces the old one, so use the newest email.");
+    } catch (authError) {
+      setError(getAuthMessage(authError));
     } finally {
       setSubmitting(false);
     }
@@ -345,7 +436,29 @@ export function AuthView({
             )}
           </AnimatePresence>
 
-          {error && <div className="auth-feedback is-error" role="alert">{error}</div>}
+          {linkError && (
+            <div className="auth-feedback is-warning" role="alert">
+              <span>{linkError}</span>
+              <button
+                className="auth-feedback-action"
+                type="button"
+                onClick={() => void (initialLinkKind === "recovery" ? sendReset() : resendVerification())}
+                disabled={submitting || !supabase}
+              >
+                {initialLinkKind === "recovery" ? "Send a new reset link" : "Email me a new link"}
+              </button>
+            </div>
+          )}
+          {error && (
+            <div className="auth-feedback is-error" role="alert">
+              <span>{error}</span>
+              {needsVerification && (
+                <button className="auth-feedback-action" type="button" onClick={() => void resendVerification()} disabled={submitting || !supabase}>
+                  Email me a new link
+                </button>
+              )}
+            </div>
+          )}
           {notice && <div className="auth-feedback is-success" role="status">{notice}</div>}
           {!supabaseConfigured && (
             <div className="auth-config-note" role="status">Account access is not configured on this site. Debate and Analysis stay locked until the site owner connects authentication.</div>

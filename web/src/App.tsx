@@ -43,6 +43,7 @@ import { buildRecommendation, emptyPrefs, hydratePrefs, isOnboardingDone, loadPr
 import type { OnboardingResult } from "./features/onboarding/OnboardingFlow";
 import { useAuth } from "./features/auth/AuthProvider";
 import { supabaseConfigured } from "./features/auth/supabase";
+import { arrivedFromAuthLink, arrivedFromRecovery, authCallback, callbackErrorMessage, isRecoveryLinkFailure } from "./features/auth/auth-callback";
 import { OpponentEmblem } from "./components/OpponentEmblem";
 import { EmptyCueArt } from "./components/CueArt";
 import { MarkdownText } from "./components/Markdown";
@@ -262,6 +263,10 @@ type ArenaSnapshot = {
   recordId: string | null;
   continuation?: boolean;
   continuedHistoryCount?: number;
+  // Who the transcript belongs to. A shared browser can outlive a sign-out, and
+  // practice is personal: a resume banner must never offer one learner's round
+  // to the next learner who signs in on the same tab.
+  ownerId: string | null;
   savedAt: number;
 };
 
@@ -332,12 +337,15 @@ function routeFromHash(): View | null {
   return (HASH_VIEWS as string[]).includes(hash) ? (hash as View) : null;
 }
 
+// The callback is read once, before supabase-js initialises and clears the URL.
+// Reading `window.location` here instead would always return nothing: by the
+// first React render the token and `type=recovery` are already gone.
 function isPasswordRecoveryCallback() {
-  return /(?:[?#&])type=recovery(?:[=&]|$)/i.test(`${window.location.search}${window.location.hash}`);
+  return arrivedFromRecovery();
 }
 
 function isSupabaseAuthCallback() {
-  return /(?:access_token|refresh_token)=/i.test(window.location.hash) || new URLSearchParams(window.location.search).has("code");
+  return arrivedFromAuthLink();
 }
 
 function requiresAccount(view: View) {
@@ -346,7 +354,10 @@ function requiresAccount(view: View) {
 
 function readPendingAuthDestination(): View | null {
   try {
-    const destination = new URLSearchParams(window.location.search).get("next")
+    // `?next=` is captured at startup with the rest of the callback: the
+    // provider's redirect target is where the learner asked to land, and it
+    // survives longer than the tokens do.
+    const destination = authCallback.next
       ?? window.sessionStorage.getItem("verdict-auth-destination");
     return destination && PROTECTED_VIEWS.has(destination as View) ? destination as View : null;
   } catch {
@@ -425,6 +436,9 @@ export default function App() {
   const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(PENDING_SETTINGS_KEY));
   const [authCallbackPending, setAuthCallbackPending] = useState(() => isSupabaseAuthCallback());
   const [authRecoveryFlow, setAuthRecoveryFlow] = useState(() => isPasswordRecoveryCallback());
+  // A provider link that failed arrives with the reason in the URL. It is read
+  // once, shown on the sign-in screen, and then dismissed like any notice.
+  const [authLinkError, setAuthLinkError] = useState(() => callbackErrorMessage());
   const [view, setView] = useState<View>(() => isPasswordRecoveryCallback() ? "auth" : viewFromHash());
   const [authMode, setAuthMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [authDestination, setAuthDestination] = useState<View | null>(() => {
@@ -543,6 +557,9 @@ export default function App() {
   const savedTurnIds = useRef(new Set<string>());
   const routedForRef = useRef<string | null>(null);
   const pendingVoiceStartRef = useRef<"resume" | null>(null);
+  // Set when an auth callback is being resolved: the token consumption fires a
+  // single hashchange to the landing route that must not override that screen.
+  const ignoreNextBlankHashRef = useRef(arrivedFromAuthLink() || arrivedFromRecovery());
   const warmedModelRef = useRef("");
   const warmEpochRef = useRef(0);
   const [prefsReady, setPrefsReady] = useState(false);
@@ -644,11 +661,25 @@ export default function App() {
     deliveryAbortRef.current?.abort();
   }, []);
   useEffect(() => {
-    const initial = viewFromHash();
-    if (initial !== view) setView(initial);
+    // The hash is a starting hint, not a second source of truth. An auth link
+    // blanks it while supabase-js consumes the token, so re-reading it on
+    // mount would replace the recovery screen with the public landing page.
+    if (!arrivedFromAuthLink()) {
+      const initial = viewFromHash();
+      if (initial !== view) setView(initial);
+    }
     const onHash = () => {
       const next = routeFromHash();
       if (next === null) return;
+      // supabase-js blanks the fragment when it consumes the tokens, which
+      // fires one hashchange to the public landing route. That is not the
+      // learner navigating, and honouring it would undo the screen the callback
+      // was just resolved to. Only that first one is ignored.
+      if (ignoreNextBlankHashRef.current && !window.location.hash.replace(/^#\/?/, "")) {
+        ignoreNextBlankHashRef.current = false;
+        return;
+      }
+      ignoreNextBlankHashRef.current = false;
       setView((current) => (current === next ? current : next));
     };
     window.addEventListener("hashchange", onHash);
@@ -846,10 +877,35 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.delete("code");
     url.searchParams.delete("next");
+    // A failed link leaves its reason in the URL. It has been captured and put
+    // on screen, so it must not sit in the address bar as a stale reminder.
+    for (const key of ["error", "error_code", "error_description"]) url.searchParams.delete(key);
     const route = view === "landing" ? "#/" : `#/${view}`;
     window.history.replaceState(null, "", `${url.pathname}${url.search}${route}`);
     setAuthCallbackPending(false);
   }, [authLoading, authCallbackPending, view]);
+
+  // A failed link leaves its reason in the URL. It has been captured and is
+  // about to be shown, so it must not stay in the address bar — or in the
+  // browser's history — as a stale reminder of something already handled.
+  useEffect(() => {
+    if (!authLinkError) return;
+    const url = new URL(window.location.href);
+    if (!["error", "error_code", "error_description"].some((key) => url.searchParams.has(key))) return;
+    for (const key of ["error", "error_code", "error_description"]) url.searchParams.delete(key);
+    const route = view === "landing" ? "#/" : `#/${view}`;
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash || route}`);
+  }, [authLinkError, view]);
+
+  // A link that failed to open is the one case where the learner lands on the
+  // public page with something to say. Show the sign-in form and the reason in
+  // it, instead of a marketing page that pretends nothing happened.
+  useEffect(() => {
+    if (authLoading || !authLinkError) return;
+    if (view !== "landing" || user) return;
+    setAuthMode("sign-in");
+    openAuth("sign-in");
+  }, [authLoading, authLinkError, view, user]);
 
   // The learner's own answers, read fresh so a change in Learner space applies to the next turn.
   function learnerAim() {
@@ -1045,6 +1101,7 @@ export default function App() {
     const snapshot: ArenaSnapshot = {
       messages: completed, draft, secondsLeft, duration, topicChoice, customTopic,
       position, persona, difficulty, sessionId, startedAt, recordId, continuation, continuedHistoryCount,
+      ownerId: user?.id ?? null,
       savedAt: Date.now(),
     };
     try {
@@ -1068,6 +1125,10 @@ export default function App() {
   }, [view, messages, draft, secondsLeft, duration, topicChoice, customTopic, position, persona, difficulty, sessionId, startedAt, recordId, continuation, continuedHistoryCount]);
 
   useEffect(() => {
+    // Wait for the account before judging the snapshot's owner: the first
+    // render has no user yet, and treating that as a mismatch would delete the
+    // learner's own unfinished round on every reload.
+    if (!user?.id) return;
     try {
       const raw = window.sessionStorage.getItem(SNAPSHOT_KEY);
       if (!raw) return;
@@ -1075,13 +1136,18 @@ export default function App() {
       const messages = Array.isArray(parsed.messages)
         ? parsed.messages.filter((message) => !message.pending && message.content.trim())
         : [];
-      if (messages.some((message) => message.speaker === "learner")) {
-        setSavedSnapshot({ ...(parsed as ArenaSnapshot), messages });
+      if (!messages.some((message) => message.speaker === "learner")) return;
+      // A snapshot written by another account, or by no account at all, is not
+      // this learner's to resume. Drop it rather than offer it.
+      if ((parsed.ownerId ?? null) !== (user?.id ?? null)) {
+        window.sessionStorage.removeItem(SNAPSHOT_KEY);
+        return;
       }
+      setSavedSnapshot({ ...(parsed as ArenaSnapshot), messages });
     } catch {
       /* A corrupt snapshot is the same as no snapshot. */
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     if (view !== "arena" || learnerTurns.length === 0) return;
@@ -1992,6 +2058,15 @@ export default function App() {
 
   async function handleSignOut() {
     await signOut();
+    // Anything scoped to the learner leaves with them: the unfinished round in
+    // this tab, the pending destination, and the round on screen. Signing out is
+    // how a shared device gets handed over, so nothing personal may outlive it.
+    clearSnapshot();
+    rememberAuthDestination(null);
+    pendingVoiceStartRef.current = null;
+    setMessages([]);
+    setDraft("");
+    setRecordId(null);
     setAccountFocusId(null);
     routedForRef.current = null;
     setPrefsReady(false);
@@ -2156,12 +2231,15 @@ export default function App() {
                 purpose={authPurpose}
                 initialMode={authMode}
                 initialRecovering={authRecoveryFlow}
+                initialLinkError={authLinkError}
+                initialLinkKind={isRecoveryLinkFailure() ? "recovery" : "verification"}
                 redirectTo={authDestination ? `${window.location.origin}/?next=${encodeURIComponent(authDestination)}` : window.location.origin}
                 onRecoveryChange={setAuthRecoveryFlow}
                 onBack={() => {
                   rememberAuthDestination(null);
                   pendingVoiceStartRef.current = null;
                   setAuthRecoveryFlow(false);
+                  setAuthLinkError(null);
                   setAuthPurpose(null);
                   setView("landing");
                 }}

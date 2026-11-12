@@ -215,6 +215,32 @@
 .auth-feedback.is-success { border-color: #9bafa1; color: #314d43; background: #e8efe8; }
 .auth-config-note { color: #534c41; background: #eee7d8; }
 
+/* A link that would not open is a warning, not a failure the learner caused. */
+.auth-feedback.is-warning {
+  display: grid;
+  gap: 9px;
+  border-color: #b08828;
+  color: #6b4d0c;
+  background: #fbf1da;
+}
+
+.auth-feedback-action {
+  justify-self: start;
+  padding: 7px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.auth-feedback-action:hover:not(:disabled) { color: #4b3406; }
+.auth-feedback-action:disabled { cursor: not-allowed; opacity: .6; }
+
 .auth-submit {
   width: 100%;
   min-height: 48px;
