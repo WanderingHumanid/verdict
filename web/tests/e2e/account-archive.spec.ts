@@ -294,16 +294,16 @@ test("settings keeps the profile, coach settings, and data together", async ({ p
   await expect(page.getByRole("heading", { name: "Your data" })).toBeVisible();
 });
 
-test("a guest deep link to the archive offers sign-in instead of the private view", async ({ page }) => {
-  await page.goto("/");
-  await page.waitForFunction(() => window.location.hash === "#/");
-  await page.evaluate(() => {
-    window.location.hash = "#/account";
-  });
+test("a guest deep link to the archive opens sign-in instead of the private view", async ({ page }) => {
+  await page.goto("/#/account");
 
-  await expect(page.locator("#welcome-title")).toBeVisible();
-  await page.getByRole("button", { name: "Log in" }).click();
+  // The link is a request to sign in, not a reason to show the marketing page.
   await expect(page).toHaveURL(/#\/auth$/);
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  // The room the link named is remembered for after sign-in.
+  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem("verdict-auth-destination"))).toBe("account");
+  // The private archive is never rendered for a guest.
+  await expect(page.locator(".archive-row")).toHaveCount(0);
 });
 
 test("an unreadable hash keeps a signed-in learner on their own screen", async ({ page }) => {

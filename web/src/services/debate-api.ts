@@ -5,6 +5,14 @@ import type { SessionDigest } from "./plan-api";
 
 export type Speaker = "learner" | "opponent";
 
+/** The API rejected the session, so the learner has to sign in again. */
+export class UnauthorizedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}
+
 // The API condenses and windows these turns; the payload stays bounded too.
 const MODEL_HISTORY_TURNS = 60;
 const MAX_ANALYSIS_TURNS = 200;
@@ -398,7 +406,8 @@ export async function streamOpponentReply(
 
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(detailMessage(error, "The opponent could not respond."));
+    const message = detailMessage(error, "The opponent could not respond.");
+    throw response.status === 401 ? new UnauthorizedError(message) : new Error(message);
   }
   if (!response.body) throw new Error("Streaming is not available in this browser.");
 

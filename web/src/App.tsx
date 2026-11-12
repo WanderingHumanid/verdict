@@ -25,6 +25,7 @@ import {
   warmModel,
   requestChallenge,
   requestJudge,
+  UnauthorizedError,
   type AnalysisReport,
   type DebateMessage,
   type DebateOptions,
@@ -32,7 +33,7 @@ import {
   type ModelStatus,
   type TurnDiagnostics,
 } from "./services/debate-api";
-import { createDebateRecord, finishDebateRecord, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, supersedeDebateAnalysis, type DebateRecord, type DebateRecordTurn, type VerdictRank } from "./services/debate-records";
+import { createDebateRecord, finishDebateRecord, loadDebateAnalysisEntry, loadDebateRecord, loadDebateVerdict, loadDebateVerdictRank, resumeDebateRecord, saveDebateAnalysis, saveDebateTurn, saveDebateVerdict, supersedeDebateAnalysis, type DebateRecord, type DebateRecordTurn, type VerdictRank } from "./services/debate-records";
 import { generateAndSaveLearningPlan, loadSessionDigests } from "./services/plan-records";
 import type { SessionDigest } from "./services/plan-api";
 import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics";
@@ -48,7 +49,7 @@ import { OpponentEmblem } from "./components/OpponentEmblem";
 import { EmptyCueArt } from "./components/CueArt";
 import { MarkdownText } from "./components/Markdown";
 import type { PresentationResult } from "./services/presentation-api";
-import { reviewDeliveryTake, type DeliveryTake } from "./services/presentation-records";
+import { loadPresentationFeedbackForSession, reviewDeliveryTake, type DeliveryTake } from "./services/presentation-records";
 import { stripControlMarkers } from "./utils/text";
 import { useCommittedAnnouncement } from "./utils/announcement";
 import { usePrintableDetails } from "./utils/print";
@@ -184,7 +185,20 @@ function Header({
   );
 }
 
-const HASH_VIEWS: View[] = ["landing", "setup", "present", "auth", "account", "settings", "onboarding", "home"];
+const HASH_VIEWS: View[] = ["landing", "setup", "present", "auth", "account", "settings", "onboarding", "home", "arena", "verdict"];
+const BASE_DOCUMENT_TITLE = "Verdict | Debate practice, with a point of view";
+const VIEW_TITLES: Record<View, string> = {
+  landing: BASE_DOCUMENT_TITLE,
+  auth: "Sign in | Verdict",
+  onboarding: "Set up your practice | Verdict",
+  home: "Your practice | Verdict",
+  setup: "Set up a round | Verdict",
+  arena: "Live round | Verdict",
+  verdict: "Your result | Verdict",
+  present: "Delivery practice | Verdict",
+  account: "Your archive | Verdict",
+  settings: "Settings | Verdict",
+};
 const PROTECTED_VIEWS = new Set<View>(["setup", "arena", "verdict", "present", "account", "settings", "onboarding", "home"]);
 const SETTINGS_SECTION_IDS = new Set([
   "settings-profile",
@@ -319,10 +333,24 @@ function saveLastRoom(room: LastRoom) {
   }
 }
 
+/**
+ * The route in the address bar.
+ *
+ * `#/verdict/<id>` is a result the learner can reload or bookmark: the id is
+ * the archived session, so the scorecard can be rebuilt from the account
+ * rather than relying on state that a refresh throws away.
+ */
+function parseHash(): { view: View | null; recordId: string | null } {
+  const raw = window.location.hash.replace(/^#\/?/, "");
+  if (!raw) return { view: "landing", recordId: null };
+  const [name, id] = raw.split("/");
+  if (SETTINGS_SECTION_IDS.has(name)) return { view: "settings", recordId: null };
+  if (!(HASH_VIEWS as string[]).includes(name)) return { view: null, recordId: null };
+  return { view: name as View, recordId: name === "verdict" && id ? id : null };
+}
+
 function viewFromHash(): View {
-  const hash = window.location.hash.replace("#/", "").replace("#", "");
-  if (SETTINGS_SECTION_IDS.has(hash)) return "settings";
-  return (HASH_VIEWS as string[]).includes(hash) ? (hash as View) : "landing";
+  return parseHash().view ?? "landing";
 }
 
 /**
@@ -332,10 +360,11 @@ function viewFromHash(): View {
  * overview: a stale bookmark such as `#how-it-works` keeps the current screen.
  */
 function routeFromHash(): View | null {
-  const hash = window.location.hash.replace("#/", "").replace("#", "");
-  if (!hash) return "landing";
-  if (SETTINGS_SECTION_IDS.has(hash)) return "settings";
-  return (HASH_VIEWS as string[]).includes(hash) ? (hash as View) : null;
+  return parseHash().view;
+}
+
+function recordIdFromHash(): string | null {
+  return parseHash().recordId;
 }
 
 // The callback is read once, before supabase-js initialises and clears the URL.
@@ -441,6 +470,9 @@ export default function App() {
   // once, shown on the sign-in screen, and then dismissed like any notice.
   const [authLinkError, setAuthLinkError] = useState(() => callbackErrorMessage());
   const [view, setView] = useState<View>(() => isPasswordRecoveryCallback() ? "auth" : viewFromHash());
+  // The address bar is not the source of truth for the screen, but Back and
+  // Forward move through it: each change here asks the router to look again.
+  const [hashRoute, setHashRoute] = useState(() => window.location.hash);
   const [authMode, setAuthMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [authDestination, setAuthDestination] = useState<View | null>(() => {
     const initial = viewFromHash();
@@ -461,6 +493,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [turnError, setTurnError] = useState("");
+  const [authExpired, setAuthExpired] = useState(false);
   const [sessionId, setSessionId] = useState(0);
   const [startedAt, setStartedAt] = useState(0);
   // How long the round ran. It is frozen the moment the round closes, so the
@@ -557,6 +590,19 @@ export default function App() {
   const planUpdateInFlightRef = useRef(false);
   const savedTurnIds = useRef(new Set<string>());
   const routedForRef = useRef<string | null>(null);
+  // Whether the next view change adds a history entry or replaces the current
+  // one. Redirects (sign-in, sign-out, a restored deep link) replace, so Back
+  // never bounces the learner through a screen they were not on.
+  const historyIntentRef = useRef<"push" | "replace">("replace");
+  const lastHashViewRef = useRef<View | null>(null);
+  // Whether the account's onboarding answer is authoritative. A failed
+  // profile read is not a new learner, so it must not force the sheet.
+  const onboardingVerifiedRef = useRef(false);
+  // Fresh/recommended/focused setup writes the form; only a cold load needs it.
+  const setupSeededRef = useRef(false);
+  // A live room owns its state; a room hash with no live room restores or leaves.
+  const arenaLiveRef = useRef(false);
+  const verdictLoadRef = useRef<string | null>(null);
   const pendingVoiceStartRef = useRef<"resume" | null>(null);
   // Set when an auth callback is being resolved: the token consumption fires a
   // single hashchange to the landing route that must not override that screen.
@@ -681,6 +727,9 @@ export default function App() {
         return;
       }
       ignoreNextBlankHashRef.current = false;
+      // A result's id can change without the view changing, so the address
+      // bar change is recorded even when the screen stays the same.
+      setHashRoute(window.location.hash);
       setView((current) => (current === next ? current : next));
     };
     window.addEventListener("hashchange", onHash);
@@ -706,12 +755,14 @@ export default function App() {
       setBankTopics([]);
       setPrefsReady(true);
       onboardingDoneRef.current = false;
+      onboardingVerifiedRef.current = false;
       // No account to wait for: the routing decision can proceed.
       profileResolvedForRef.current = user?.id ?? "";
       return;
     }
     let active = true;
     setPrefsReady(false);
+    onboardingVerifiedRef.current = false;
     // The routing decision must not run on a half-loaded account, so the
     // profile is marked as unresolved for this learner until it lands.
     profileResolvedForRef.current = "";
@@ -731,6 +782,7 @@ export default function App() {
         // ref is set before the ready flag, so the routing decision below
         // never reads a half-loaded answer.
         onboardingDoneRef.current = isOnboardingDone(user.id, profile?.onboarding_done === true);
+        onboardingVerifiedRef.current = true;
         if (profile?.app_settings) {
           const nextSettings = normalizeApplicationSettings(profile.app_settings);
           cacheApplicationSettings(user.id, nextSettings);
@@ -760,33 +812,54 @@ export default function App() {
       pendingVoiceStartRef.current = null;
       routedForRef.current = user.id;
       setAuthPurpose(null);
+      historyIntentRef.current = "replace";
       setView("arena");
       setVoiceOpen(true);
       return;
     }
     if (routedForRef.current === user.id) return;
     routedForRef.current = user.id;
+    // The one-time sheet comes before any destination. The landing CTA also
+    // signs up with `setup` as its destination, and treating that as an
+    // override skipped the answers every later recommendation is built on.
+    // The destination stays remembered, so finishing or skipping the sheet
+    // still lands where the learner was going.
+    if (!onboardingDoneRef.current && onboardingVerifiedRef.current) {
+      historyIntentRef.current = "replace";
+      setView("onboarding");
+      return;
+    }
+    // A completed learner who kept the onboarding link does not get the sheet
+    // again: it has no state to edit and would only ask the same questions.
+    if (view === "onboarding") {
+      historyIntentRef.current = "replace";
+      setView("home");
+      return;
+    }
     if (authDestination) {
+      historyIntentRef.current = "replace";
       setView(authDestination);
       rememberAuthDestination(null);
     } else if (view === "landing" || view === "auth") {
-      // Onboarding is a one-time, per-account step. It must not depend on the
-      // visual theme: the default theme is the new one, so a theme check
-      // silently skipped the whole setup for every default learner.
-      setView(onboardingDoneRef.current ? "home" : "onboarding");
+      historyIntentRef.current = "replace";
+      setView("home");
     }
   }, [authLoading, authRecoveryFlow, user, prefsReady, view, authDestination]);
 
+  // A signed-out learner on a protected link is asking to sign in, not to read
+  // the marketing page. Opening the form here also keeps the destination, so
+  // the account, settings, delivery practice or round they named opens after.
   useEffect(() => {
     if (authLoading || user || !requiresAccount(view)) return;
-    setAuthDestination((current) => {
-      const destination = current ?? view;
-      try { window.sessionStorage.setItem("verdict-auth-destination", destination); } catch { /* memory fallback */ }
-      return destination;
-    });
-    setAuthPurpose(null);
-    setView("landing");
+    historyIntentRef.current = "replace";
+    openAuth("sign-in", view);
   }, [authLoading, user, view]);
+
+  // The routing decision runs once per sign-in; a session that ends (expired,
+  // signed out) has to be able to route again after the next one.
+  useEffect(() => {
+    if (!user) routedForRef.current = null;
+  }, [user]);
 
   function updateApplicationSettings(next: ApplicationSettings) {
     const normalized = normalizeApplicationSettings(next);
@@ -868,10 +941,49 @@ export default function App() {
       window.requestAnimationFrame(() => document.getElementById(sectionHash)?.scrollIntoView({ block: "start" }));
       return;
     }
-    const hash = view === "landing" ? "#/" : `#/${view}`;
-    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
-    window.scrollTo(0, 0);
-  }, [view, authCallbackPending]);
+    // The result id belongs in the route so a reload can rebuild the scorecard.
+    // A cold load has the id in the address bar before the archive has filled
+    // `recordId`; keeping it here is what lets the restore effect read it.
+    const resultId = recordId ?? recordIdFromHash();
+    const hash = view === "landing"
+      ? "#/"
+      : view === "verdict" && resultId
+        ? `#/verdict/${resultId}`
+        : `#/${view}`;
+    const viewChanged = lastHashViewRef.current !== view;
+    if (window.location.hash !== hash) {
+      // A new screen a learner asked for adds an entry, so Back returns to the
+      // screen before it. A redirect, or an id landing on the same screen,
+      // replaces: Back must not walk through intermediate states.
+      if (historyIntentRef.current === "push" && viewChanged) {
+        window.history.pushState(null, "", hash);
+      } else {
+        window.history.replaceState(null, "", hash);
+      }
+    }
+    historyIntentRef.current = "push";
+    if (viewChanged) {
+      lastHashViewRef.current = view;
+      window.scrollTo(0, 0);
+    }
+  }, [view, authCallbackPending, recordId]);
+
+  // A single-page screen still needs a title and a place for the reading
+  // cursor. The heading is focused after the view transition, but never over
+  // a control the learner has already reached (the composer, an input).
+  useEffect(() => {
+    document.title = VIEW_TITLES[view];
+    const timer = window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      const heading = [...document.querySelectorAll<HTMLElement>("h1")]
+        .find((element) => element.getClientRects().length > 0);
+      if (!heading) return;
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [view]);
 
   useEffect(() => {
     if (authLoading || !authCallbackPending) return;
@@ -905,6 +1017,7 @@ export default function App() {
     if (authLoading || !authLinkError) return;
     if (view !== "landing" || user) return;
     setAuthMode("sign-in");
+    historyIntentRef.current = "replace";
     openAuth("sign-in");
   }, [authLoading, authLinkError, view, user]);
 
@@ -945,6 +1058,7 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     setTurnError("");
+    setAuthExpired(false);
     setStreaming(true);
     setMessages((current) => [
       ...current,
@@ -1003,10 +1117,27 @@ export default function App() {
     } catch (error) {
       setMessages((current) => current.filter((message) => message.id !== replyId));
       if (controller.signal.aborted) return;
-      setTurnError(turnErrorMessage(error));
+      if (error instanceof UnauthorizedError) {
+        setAuthExpired(true);
+        setTurnError("Your session expired. Sign in again to keep this round.");
+      } else {
+        setTurnError(turnErrorMessage(error));
+      }
     } finally {
       setStreaming(false);
       abortRef.current = null;
+    }
+  }
+
+  async function reauthenticate() {
+    setAuthExpired(false);
+    // Ending the session locally keeps the round in this tab. The protected
+    // room then opens the sign-in form, and signing back in returns to the
+    // same transcript with the new session.
+    try {
+      await signOut();
+    } catch {
+      /* The token is already unusable; the guard still opens sign-in. */
     }
   }
 
@@ -1092,19 +1223,24 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }
 
-  function persistArenaSnapshot() {
-    if (view !== "arena") return null;
+  function buildArenaSnapshot(): ArenaSnapshot | null {
     // A partial stream must never be restored later as if it were a full turn.
     const completed = messages.filter(
       (message) => !message.pending && message.content.trim(),
     );
     if (!completed.some((message) => message.speaker === "learner")) return null;
-    const snapshot: ArenaSnapshot = {
+    return {
       messages: completed, draft, secondsLeft, duration, topicChoice, customTopic,
       position, persona, difficulty, sessionId, startedAt, recordId, continuation, continuedHistoryCount,
       ownerId: user?.id ?? null,
       savedAt: Date.now(),
     };
+  }
+
+  function persistArenaSnapshot() {
+    if (view !== "arena") return null;
+    const snapshot = buildArenaSnapshot();
+    if (!snapshot) return null;
     try {
       window.sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
     } catch {
@@ -1124,6 +1260,16 @@ export default function App() {
   useEffect(() => {
     persistArenaSnapshot();
   }, [view, messages, draft, secondsLeft, duration, topicChoice, customTopic, position, persona, difficulty, sessionId, startedAt, recordId, continuation, continuedHistoryCount]);
+
+  useEffect(() => {
+    // Browser Back leaves the room without going through “Save & leave”. Keep
+    // the round, so starting another one is offered as a resume instead of
+    // quietly replacing the learner's work.
+    if (view !== "setup" && view !== "home") return;
+    if (roundEndedAtRef.current !== 0) return;
+    const snapshot = buildArenaSnapshot();
+    if (snapshot) setSavedSnapshot(snapshot);
+  }, [view]);
 
   useEffect(() => {
     // Wait for the account before judging the snapshot's owner: the first
@@ -1149,6 +1295,74 @@ export default function App() {
       /* A corrupt snapshot is the same as no snapshot. */
     }
   }, [user?.id]);
+
+  // A room hash is a real screen now. A cold load restores the round this
+  // learner left in this tab; with nothing to restore it goes to the account
+  // home, which offers the same resume banner.
+  useEffect(() => {
+    if (view !== "arena" || arenaLiveRef.current || !user) return;
+    if (messages.length > 0) {
+      arenaLiveRef.current = true;
+      return;
+    }
+    if (savedSnapshot) {
+      resumeSnapshot(savedSnapshot);
+      return;
+    }
+    if (authLoading || !prefsReady) return;
+    historyIntentRef.current = "replace";
+    setView("home");
+  }, [view, user, authLoading, prefsReady, messages.length, savedSnapshot]);
+
+  // A direct load of the setup screen starts the wizard with the room the
+  // learner used last, not with the catalog's first row. Entering setup in the
+  // app already seeded it, so this only fills a cold screen.
+  useEffect(() => {
+    if (view !== "setup" || setupSeededRef.current || authLoading || !user || !prefsReady) return;
+    seedSetup("fresh");
+  }, [view, user, authLoading, prefsReady]);
+
+  // The result in the URL is an archived session. Rebuild it from the account
+  // so Back, a bookmark, or a reload shows the scorecard instead of an empty
+  // screen; fall back to the archive when it cannot be read.
+  useEffect(() => {
+    if (view !== "verdict" || !user || pendingArchiveVerdict) return;
+    const requested = recordIdFromHash();
+    if (!requested) {
+      if (!analysis && !judge && !judgeLoading && messages.length === 0) {
+        historyIntentRef.current = "replace";
+        setView("home");
+      }
+      return;
+    }
+    if (requested === recordId || verdictLoadRef.current === requested) return;
+    verdictLoadRef.current = requested;
+    let active = true;
+    let opened = false;
+    void (async () => {
+      try {
+        const [loaded, entry, savedVerdict, delivery] = await Promise.all([
+          loadDebateRecord(requested),
+          loadDebateAnalysisEntry(requested),
+          loadDebateVerdict(requested),
+          loadPresentationFeedbackForSession(requested),
+        ]);
+        if (!active) return;
+        opened = true;
+        openArchivedVerdict(loaded.session, loaded.turns, entry.report, savedVerdict, delivery);
+      } catch {
+        if (!active) return;
+        historyIntentRef.current = "replace";
+        setAccountFocusId(requested);
+        setAccountStartSection("analysis");
+        setView("account");
+      }
+    })();
+    return () => {
+      active = false;
+      if (!opened) verdictLoadRef.current = null;
+    };
+  }, [view, user, pendingArchiveVerdict, hashRoute, recordId, analysis, judge, judgeLoading, messages.length]);
 
   useEffect(() => {
     if (view !== "arena" || learnerTurns.length === 0) return;
@@ -1320,6 +1534,7 @@ export default function App() {
         return next;
       });
     }
+    arenaLiveRef.current = true;
     setView("arena");
     setVoiceOpen(openVoiceAfterStart);
     setStartingSession(false);
@@ -1338,6 +1553,7 @@ export default function App() {
 
   function seedSetup(mode: SetupMode) {
     if (!user) return;
+    setupSeededRef.current = true;
     const learnerPrefs = loadPrefs(user.id);
     const recommendation = buildRecommendation(learnerPrefs.experience, learnerPrefs);
     // The same list the learner sees, so the motion the room opens with is
@@ -1384,6 +1600,7 @@ export default function App() {
     setSecondsLeft(nextPracticeFocus.duration * 60);
     setSetupFocus(nextPracticeFocus);
     setSetupMode("focused");
+    setupSeededRef.current = true;
     setSetupStep(1);
     setView("setup");
     window.scrollTo(0, 0);
@@ -1394,6 +1611,7 @@ export default function App() {
     setSecondsLeft(duration * 60);
     setSetupFocus(null);
     setSetupMode("rematch");
+    setupSeededRef.current = true;
     setSetupStep(1);
     setView("setup");
     window.scrollTo(0, 0);
@@ -1853,6 +2071,8 @@ export default function App() {
     }
     setVoiceRoundOver(false);
     setVoiceOpen(false);
+    arenaLiveRef.current = false;
+    historyIntentRef.current = "replace";
     setView("verdict");
     if (options?.closingHandled) {
       // The room already asked for the take; go straight to the scorecard and
@@ -1990,6 +2210,7 @@ export default function App() {
     setRecordNotice("");
     setSavedSnapshot(null);
     stickToBottomRef.current = true;
+    arenaLiveRef.current = true;
     setView("arena");
   }
 
@@ -2031,6 +2252,8 @@ export default function App() {
     setShowJumpToLatest(false);
     setAccountFocusId(null);
     setVerdictFromArchive(false);
+    arenaLiveRef.current = false;
+    historyIntentRef.current = "replace";
     setView(user ? "home" : "landing");
     setMessages([]);
     setSessionId(0);
@@ -2072,14 +2295,26 @@ export default function App() {
     routedForRef.current = null;
     setPrefsReady(false);
     setLearnerName(null);
+    arenaLiveRef.current = false;
+    setupSeededRef.current = false;
+    historyIntentRef.current = "replace";
     setView("landing");
   }
 
   function completeOnboarding(result: OnboardingResult) {
     onboardingDoneRef.current = true;
     if (result.profile.display_name) setLearnerName(result.profile.display_name);
+    const destination = authDestination;
+    rememberAuthDestination(null);
+    historyIntentRef.current = "replace";
     if (result.destination === "delivery") {
       setView("present");
+      return;
+    }
+    // A destination from before the sheet — the landing CTA asks for setup —
+    // is honoured once the sheet is done.
+    if (destination && destination !== "setup" && destination !== "onboarding") {
+      setView(destination);
       return;
     }
     // The onboarding answers just picked a room; open it ready to start rather
@@ -2089,6 +2324,17 @@ export default function App() {
 
   function skipOnboarding() {
     onboardingDoneRef.current = true;
+    const destination = authDestination;
+    rememberAuthDestination(null);
+    historyIntentRef.current = "replace";
+    if (destination === "setup") {
+      seedSetup("fresh");
+      return;
+    }
+    if (destination && destination !== "onboarding") {
+      setView(destination);
+      return;
+    }
     setView(user ? "home" : "landing");
   }
 
@@ -2182,19 +2428,12 @@ export default function App() {
   // not the same as a model that is missing, so the wait ends either way.
   const modelUnchecked = modelStatus.status === "unknown" && !modelChecked;
 
-  if (requiresAccount(view) && authLoading) {
-    return <div className="protected-route-loading" role="status">Checking your sign-in…</div>;
-  }
-
-  if (requiresAccount(view) && !user) {
+  if (requiresAccount(view) && (authLoading || !user)) {
+    // The guard is about to open the sign-in form for this link. Showing the
+    // marketing page first would look as if the link had been ignored.
     return (
-      <div className="app-shell">
-        <PublicWelcome
-          onSignIn={() => openAuth("sign-in")}
-          onRegister={() => openAuth("sign-up")}
-          onStart={() => openAuth("sign-up", "setup")}
-          accountAvailable={supabaseConfigured}
-        />
+      <div className="protected-route-loading" role="status">
+        {authLoading ? "Checking your sign-in…" : "Opening sign-in…"}
       </div>
     );
   }
@@ -2242,6 +2481,7 @@ export default function App() {
                   setAuthRecoveryFlow(false);
                   setAuthLinkError(null);
                   setAuthPurpose(null);
+                  historyIntentRef.current = "replace";
                   setView("landing");
                 }}
               />
@@ -2696,6 +2936,9 @@ export default function App() {
                 {turnError && (
                   <div className="inline-notice" role="alert">
                     <span>{turnError}</span>
+                    {authExpired && (
+                      <button type="button" onClick={() => void reauthenticate()}>Sign in again</button>
+                    )}
                     {lastTurnRef.current && !streaming && (
                       <button type="button" onClick={retryLastTurn}>Retry turn</button>
                     )}
