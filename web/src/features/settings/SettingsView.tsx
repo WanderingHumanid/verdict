@@ -40,6 +40,8 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [prefs, setPrefs] = useState<LearnerPrefs>(emptyPrefs);
   const [profileReady, setProfileReady] = useState(!user);
+  // A failed read must not turn into a blank write that erases the account.
+  const [profileSyncFailed, setProfileSyncFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -69,6 +71,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
     }
 
     setProfileReady(false);
+    setProfileSyncFailed(false);
     setProfile(emptyProfile());
     setPrefs(loadPrefs(user.id));
     void loadProfile(user.id)
@@ -83,7 +86,10 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
         }
       })
       .catch(() => {
-        if (active) setNotice("We couldn’t reach your account settings. Your saved device copy is still available.");
+        if (active) {
+          setProfileSyncFailed(true);
+          setNotice("We couldn’t reach your account settings. Reload the page before saving, so a blank form cannot overwrite what is stored.");
+        }
       })
       .finally(() => {
         if (active) setProfileReady(true);
@@ -117,7 +123,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
   }
 
   async function save() {
-    if (!user || saving || !profileReady) return;
+    if (!user || saving || !profileReady || profileSyncFailed) return;
     setSaving(true);
     setNotice("");
     const stamped = stampPrefs({ ...prefs, experience: profile.experience });
@@ -129,6 +135,9 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
       display_name: profile.display_name?.trim() || null,
       goals: profile.goals?.trim().slice(0, 500) || null,
       ...prefsToProfileFields(stamped),
+      // Saving from Settings means the learner is past the one-time sheet, and
+      // the browser flag already says so. Keep the account in step with it.
+      onboarding_done: true,
       app_settings: settings,
     };
     try {
@@ -394,7 +403,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
 
           <footer className="settings-footer">
             <p className={notice ? "has-notice" : ""} role="status">{notice || "Save profile, practice preferences, coach and appearance changes together."}</p>
-            <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{saving ? "Saving" : "Save all settings"}</button>
+            <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady || profileSyncFailed}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{saving ? "Saving" : "Save all settings"}</button>
           </footer>
         </div>
       </div>

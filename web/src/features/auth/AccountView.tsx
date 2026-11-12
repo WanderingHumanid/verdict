@@ -191,6 +191,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
+  // A failed profile read leaves the form blank; writing it back would erase
+  // the stored answers, so both save buttons stop until the page is reloaded.
+  const [profileSyncFailed, setProfileSyncFailed] = useState(false);
   const [appSettings, setAppSettings] = useState<ApplicationSettings>(() => loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY));
   const [appSettingsReady, setAppSettingsReady] = useState(!user);
   const [savingAppSettings, setSavingAppSettings] = useState(false);
@@ -270,6 +273,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
   useEffect(() => {
     let active = true;
+    setProfileSyncFailed(false);
     if (!user && newTheme) {
       setRecords([]);
       setLoading(false);
@@ -296,7 +300,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             onApplicationSettingsChange?.(nextSettings);
           }
         })
-        .catch(() => {})
+        .catch(() => { if (active) setProfileSyncFailed(true); })
         .finally(() => { if (active) setAppSettingsReady(true); });
     } else {
       setAppSettingsReady(true);
@@ -433,20 +437,24 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
   // The browser copy is written first, so a failed sync still leaves the learner set up.
   async function saveSetup() {
-    if (!user || savingProfile) return;
+    if (!user || savingProfile || profileSyncFailed) return;
     setSavingProfile(true);
     setProfileNotice("");
     const stamped = stampPrefs({ ...prefs, experience: profile.experience });
     setPrefs(stamped);
     savePrefs(user.id, stamped);
     markOnboardingDone(user.id);
+    // Keep the saved row in state: the coach settings write spreads this
+    // profile, so a stale copy would undo the room answers just saved.
+    const nextProfile = {
+      ...profile,
+      display_name: profile.display_name?.trim() || null,
+      goals: profile.goals?.trim().slice(0, 500) || null,
+      ...prefsToProfileFields(stamped),
+    };
     try {
-      await saveProfile(user.id, {
-        ...profile,
-        display_name: profile.display_name?.trim() || null,
-        goals: profile.goals?.trim().slice(0, 500) || null,
-        ...prefsToProfileFields(stamped),
-      });
+      await saveProfile(user.id, nextProfile);
+      setProfile(nextProfile);
       setProfileNotice("Saved. Your dashboard, first cue, and session setup follow these answers.");
     } catch {
       setProfileNotice("Saved on this device only. Your account could not be reached, so try again to sync it.");
@@ -464,7 +472,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   }
 
   async function saveApplicationSettings() {
-    if (!user || !appSettingsReady || savingAppSettings || savingProfile) return;
+    if (!user || !appSettingsReady || savingAppSettings || savingProfile || profileSyncFailed) return;
     setSavingAppSettings(true);
     setAppSettingsNotice("");
     const cached = cacheApplicationSettings(user.id, appSettings);
@@ -1088,6 +1096,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         <div className="account-settings-panel" role="tabpanel" id="account-panel-settings" aria-labelledby="account-tab-settings">
           <section className="account-settings-block">
             <p className="account-settings-intro">Update your goals, opponent, and session setup. These answers shape your dashboard, cue, and the motions you are offered first.</p>
+            {profileSyncFailed && (
+              <div className="inline-notice" role="status">Your saved settings did not load. Reload the page before saving, so a blank form cannot overwrite them.</div>
+            )}
       <div className="account-setup-band">
         <section className="account-profile" aria-labelledby="profile-heading">
           <div className="archive-heading">
@@ -1216,7 +1227,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
           <div className="account-setup-foot">
             <p>Every answer here also reshapes your dashboard and the motions you are offered first.</p>
-            <button className="button button-dark" type="button" onClick={() => void saveSetup()} disabled={savingProfile}>
+            <button className="button button-dark" type="button" onClick={() => void saveSetup()} disabled={savingProfile || profileSyncFailed}>
               {savingProfile ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Save your room
             </button>
           </div>
@@ -1360,7 +1371,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
           <div className="app-settings-foot">
             <p>{appSettingsReady ? "Saved choices apply to the next reply. Practice history is loaded when needed for a debate." : "Reading the settings saved to your account."}</p>
-            <button className="button button-dark" type="button" onClick={() => void saveApplicationSettings()} disabled={!user || !appSettingsReady || savingAppSettings || savingProfile}>
+            <button className="button button-dark" type="button" onClick={() => void saveApplicationSettings()} disabled={!user || !appSettingsReady || savingAppSettings || savingProfile || profileSyncFailed}>
               {savingAppSettings ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
               {savingAppSettings ? "Saving settings" : "Save app settings"}
             </button>
