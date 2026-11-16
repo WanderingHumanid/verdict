@@ -41,6 +41,7 @@ type SpeechWindow = Window & {
 
 export type BrowserSpeechOptions = {
   onText: (text: string, mode: SpeechMode) => void;
+  onInterim?: (text: string) => void;
   onSpeechStart?: () => void;
   onSpeechEnd?: () => void;
 };
@@ -60,7 +61,9 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
   const pausedRef = useRef(false);
   const modeRef = useRef<SpeechMode>("push_to_talk");
   const finalRef = useRef("");
+  const interimRef = useRef("");
   const restartRef = useRef(0);
+  const announcedRef = useRef(false);
 
   const [listening, setListening] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
@@ -76,10 +79,15 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
     recognition.onend = null;
   }, []);
 
-  const sendFinal = useCallback((mode: SpeechMode) => {
-    const text = finalRef.current.trim();
+  const sendFinal = useCallback((mode: SpeechMode, includeInterim = false) => {
+    // A tap can land before Chrome finalises the last phrase. The words on
+    // screen are the words to send, so keep the unconfirmed tail for a manual
+    // stop; hands-free only sends utterances Chrome has finished.
+    const extra = includeInterim ? interimRef.current : "";
+    const text = `${finalRef.current} ${extra}`.trim();
     if (!text) return false;
     finalRef.current = "";
+    interimRef.current = "";
     optionsRef.current.onSpeechEnd?.();
     optionsRef.current.onText(text.slice(0, MAX_TURN_CHARS), mode);
     return true;
@@ -101,7 +109,7 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
       } catch {
         /* Already stopped by the browser. */
       }
-      if (!abort) sendFinal(modeRef.current);
+      if (!abort) sendFinal(modeRef.current, modeRef.current === "push_to_talk");
     },
     [clearHandlers, sendFinal],
   );
@@ -118,7 +126,9 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
       setNotice("Browser speech is on for testing — audio goes to your browser's speech service.");
       modeRef.current = mode;
       finalRef.current = "";
+      interimRef.current = "";
       activeRef.current = true;
+      announcedRef.current = false;
 
       const recognition = new RecognitionCtor();
       recognition.lang = "en-US";
@@ -132,6 +142,10 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
       recognition.onstart = () => {
         setListening(true);
         setLevel(0.6);
+        // Chrome reopens the recogniser after each pause. That restart is not
+        // a new turn, so it must not reset the words already on screen.
+        if (announcedRef.current) return;
+        announcedRef.current = true;
         optionsRef.current.onSpeechStart?.();
       };
 
@@ -139,8 +153,7 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
         for (let index = event.resultIndex; index < event.results.length; index += 1) {
           const result = event.results[index];
           const transcript = result[0]?.transcript ?? "";
-          if (!transcript) continue;
-          if (!result.isFinal) continue;
+          if (!transcript || !result.isFinal) continue;
           if (mode === "hands_free") {
             // Hands-free sends each finished utterance and keeps listening.
             finalRef.current = `${finalRef.current} ${transcript}`.trim();
@@ -149,6 +162,17 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
             finalRef.current = `${finalRef.current} ${transcript}`.trim();
           }
         }
+        // Read every result for the on-screen tail: an unchanged interim
+        // result can sit before resultIndex and must stay visible.
+        let interim = "";
+        for (let index = 0; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          if (result.isFinal) continue;
+          interim = `${interim} ${result[0]?.transcript ?? ""}`.trim();
+        }
+        interimRef.current = interim;
+        const visible = `${finalRef.current} ${interim}`.trim();
+        if (visible) optionsRef.current.onInterim?.(visible);
       };
 
       recognition.onerror = (event) => {
@@ -204,10 +228,13 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
 
   const startHandsFree = useCallback(async () => {
     setStartingHandsFree(true);
+    // A tap-to-talk session may still be open. Hands-free must take over the
+    // recogniser, or the toggle would show "on" while the old mode keeps running.
+    if (recognitionRef.current) stop(true);
     setHandsFree(true);
     start("hands_free");
     setStartingHandsFree(false);
-  }, [start]);
+  }, [start, stop]);
 
   const stopHandsFree = useCallback(async () => {
     setHandsFree(false);
@@ -219,6 +246,7 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
     pausedRef.current = true;
     activeRef.current = false;
     finalRef.current = "";
+    interimRef.current = "";
     const recognition = recognitionRef.current;
     if (recognition) {
       clearHandlers(recognition);

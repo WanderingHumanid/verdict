@@ -287,6 +287,11 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
       appendLine("learner", text);
       clientRef.current?.sendText(text);
     },
+    onInterim: (text) => {
+      // Show words while the browser is still recognising them, so the learner
+      // can see the microphone is working before they end the turn.
+      if (!pending) setHeard(text);
+    },
     onSpeechStart: () => {
       finalizePending();
       setHeard("");
