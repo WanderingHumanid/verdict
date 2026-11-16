@@ -90,6 +90,7 @@ The API verifies the JWT against Supabase and holds **no database key** — that
 | `ALLOWED_HOSTS` | `your-api.onrender.com` (the API host, no `https://`) |
 | `LLM_PROVIDER` | `openai` |
 | `OPENAI_JSON_MODE` | `json_object` |
+| `OPENAI_REASONING_EFFORT` | leave empty — the backend auto-sets `low` for gpt-oss models so the review's JSON branches don't return empty completions (`json_validate_failed`) |
 | `STT_PROVIDER` | `hosted` — sends closing takes to Groq Whisper instead of downloading a model |
 | `STT_API_MODEL` | `whisper-large-v3-turbo` |
 | `DEPLOYMENT_ENV` | `public` — enforces https origins and explicit hosts |

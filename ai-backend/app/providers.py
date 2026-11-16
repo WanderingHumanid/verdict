@@ -68,6 +68,21 @@ def _hosted_json_mode() -> str:
     return os.getenv("OPENAI_JSON_MODE", "json_schema").strip().lower() or "json_schema"
 
 
+def _reasoning_effort() -> str | None:
+    """GPT-OSS spends its output budget on hidden reasoning before it writes the
+    response; under `json_object` an exhausted budget comes back as an empty
+    completion, which Groq rejects as `json_validate_failed`. Keep the effort
+    low. The parameter is only sent for GPT-OSS models, which accept it; it is
+    never sent to other models. ``OPENAI_REASONING_EFFORT`` overrides the
+    auto-detection ("low", "medium", "high", or "" to disable)."""
+    override = os.getenv("OPENAI_REASONING_EFFORT", "").strip().lower()
+    if override:
+        return override
+    if "gpt-oss" in model_name().lower():
+        return "low"
+    return None
+
+
 def model_name() -> str:
     if provider() == "openai":
         return os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
@@ -196,6 +211,9 @@ def _hosted_payload(
             }
     if stream:
         payload["stream_options"] = {"include_usage": False}
+    effort = _reasoning_effort()
+    if effort:
+        payload["reasoning_effort"] = effort
     return payload
 
 

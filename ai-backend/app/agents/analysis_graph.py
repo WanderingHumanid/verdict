@@ -140,7 +140,10 @@ async def _run_branch(
                 detail = str(error)
             problem = f"hosted model error {status or '':>4}: {detail}".strip()
             logger.warning("Review branch failed (%s)", problem)
-            if status is not None and 400 <= status < 500 and status != 429:
+            # An empty generation under json_validate_failed is a coin flip,
+            # not a bad prompt; retrying costs seconds and often lands.
+            transient = status == 429 or "json_validate_failed" in detail
+            if status is not None and 400 <= status < 500 and not transient:
                 break
         except (ValidationError, json.JSONDecodeError, ValueError) as error:
             problem = _problem(error)
@@ -174,7 +177,7 @@ async def rubric_node(state: AnalysisState) -> AnalysisState:
         "briefly. "
         "Give one short strength and one practical next step when possible.",
         "Score the learner's arguments and coach briefly. Every schema field is required.",
-        num_predict=700,
+        num_predict=2200,
     )
     return {
         "branch_reports": [
@@ -193,7 +196,7 @@ async def detect_fallacies(request: AnalysisRequest) -> tuple[list, str, int]:
         request,
         FALLACY_INSTRUCTIONS,
         FALLACY_TASK,
-        num_predict=500,
+        num_predict=2000,
     )
     if report is None:
         return [], problem, 0
@@ -230,7 +233,7 @@ async def counter_node(state: AnalysisState) -> AnalysisState:
         "Return exactly five concise counterarguments: Logical, Evidence-based, Ethical, "
         "Practical, and Policy, each with one challenge question.",
         "Return the five counterarguments. Every schema field is required.",
-        num_predict=600,
+        num_predict=2000,
     )
     if report is not None:
         if {c.kind for c in report.counterarguments} != COUNTERARGUMENT_KINDS:
