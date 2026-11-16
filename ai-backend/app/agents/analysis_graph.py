@@ -2,6 +2,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
+import httpx
 from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
@@ -128,6 +129,19 @@ async def _run_branch(
                 json_schema=model.model_json_schema(),
             )
             return model.model_validate_json(content), ""
+        except httpx.HTTPError as error:
+            # A hosted failure is not retryable by rephrasing the prompt; the
+            # branch becomes a named gap instead of taking the review down.
+            response = getattr(error, "response", None)
+            status = getattr(response, "status_code", None)
+            try:
+                detail = (response.text or "")[:300].strip() if response is not None else str(error)
+            except Exception:  # noqa: BLE001
+                detail = str(error)
+            problem = f"hosted model error {status or '':>4}: {detail}".strip()
+            logger.warning("Review branch failed (%s)", problem)
+            if status is not None and 400 <= status < 500 and status != 429:
+                break
         except (ValidationError, json.JSONDecodeError, ValueError) as error:
             problem = _problem(error)
             messages = messages[:2] + [

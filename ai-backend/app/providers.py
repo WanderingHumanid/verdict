@@ -126,6 +126,49 @@ def _with_json_instruction(messages: list[dict[str, Any]]) -> list[dict[str, Any
     return new_messages
 
 
+def _inline_schema_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """Inline Pydantic's $defs/$ref before sending the schema to a hosted validator.
+
+    Several OpenAI-compatible validators (Groq's best-effort mode among them)
+    400 on a schema that still contains $ref/$defs, even though the JSON is
+    perfectly valid. The subset of models we send here is a tree, so resolving
+    references loses nothing.
+    """
+    defs = schema.get("$defs") if isinstance(schema.get("$defs"), dict) else {}
+    memo: dict[str, Any] = {}
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, list):
+            return [resolve(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref[len("#/$defs/") :]
+            target = defs.get(name)
+            if isinstance(target, dict):
+                if name not in memo:
+                    memo[name] = resolve(dict(target))
+                return memo[name]
+        return {
+            key: resolve(value) for key, value in node.items() if key != "$defs"
+        }
+
+    return resolve({key: value for key, value in schema.items() if key != "$defs"})
+
+
+def _response_error(response: httpx.Response, what: str) -> None:
+    """Log the provider's error body; Render only shows the status line otherwise."""
+    if response.status_code < 400:
+        return
+    try:
+        detail = (response.text or "")[:1000]
+    except Exception:  # noqa: BLE001 - never swallow the original failure
+        detail = "<unreadable body>"
+    suffix = f": {detail}" if detail else ""
+    logger.warning("Hosted %s failed (%d)%s", what, response.status_code, suffix)
+
+
 def _hosted_payload(
     messages: list[dict[str, str]],
     temperature: float,
@@ -134,6 +177,7 @@ def _hosted_payload(
     stream: bool,
 ) -> dict[str, Any]:
     if json_schema is not None:
+        json_schema = _inline_schema_refs(json_schema)
         messages = _with_json_instruction(messages)
     payload: dict[str, Any] = {
         "model": model_name(),
@@ -193,6 +237,7 @@ async def chat(
         response = await client.post(
             f"{_hosted_base_url()}/chat/completions", json=payload, headers=_headers()
         )
+        _response_error(response, "chat completion")
         response.raise_for_status()
     choices = response.json().get("choices") or []
     content = (choices[0].get("message", {}).get("content") if choices else "") or ""
@@ -220,6 +265,13 @@ async def stream(
             json=payload,
             headers=_headers(),
         ) as response:
+            if response.status_code >= 400:
+                try:
+                    body = await response.aread()
+                    detail = body.decode("utf-8", errors="ignore")[:1000]
+                except Exception:  # noqa: BLE001 - never swallow the original failure
+                    detail = "<unreadable body>"
+                logger.warning("Hosted stream failed (%d): %s", response.status_code, detail)
             response.raise_for_status()
             async for line in response.aiter_lines():
                 if not line.startswith("data: "):

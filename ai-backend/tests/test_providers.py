@@ -111,6 +111,40 @@ def test_hosted_chat_can_use_plain_json_object_mode(monkeypatch):
     assert seen["body"]["response_format"] == {"type": "json_object"}
 
 
+def test_hosted_schema_is_sent_without_ref_markup(monkeypatch):
+    _env(monkeypatch, LLM_PROVIDER="openai", OPENAI_API_KEY="sk-test")
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    _transport(handler)
+    schema = {
+        "$defs": {
+            "Inner": {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "required": ["x"],
+            }
+        },
+        "type": "object",
+        "properties": {"item": {"$ref": "#/$defs/Inner"}},
+        "required": ["item"],
+    }
+    asyncio.run(
+        providers.chat([{"role": "user", "content": "score it"}], json_schema=schema)
+    )
+    sent = seen["body"]["response_format"]["json_schema"]["schema"]
+    payload = json.dumps(sent)
+    assert "$defs" not in payload
+    assert "$ref" not in payload
+    assert sent["properties"]["item"]["properties"]["x"]["type"] == "string"
+    assert "json" in " ".join(
+        message["content"].lower() for message in seen["body"]["messages"]
+    )
+
+
 def test_json_instruction_is_added_once_for_hosted_json_calls(monkeypatch):
     _env(
         monkeypatch,
