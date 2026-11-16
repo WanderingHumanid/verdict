@@ -111,6 +111,67 @@ def test_hosted_chat_can_use_plain_json_object_mode(monkeypatch):
     assert seen["body"]["response_format"] == {"type": "json_object"}
 
 
+def test_json_instruction_is_added_once_for_hosted_json_calls(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY="sk-test",
+        OPENAI_JSON_MODE="json_object",
+    )
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    _transport(handler)
+    asyncio.run(
+        providers.chat(
+            [
+                {"role": "system", "content": "You are a debate coach."},
+                {"role": "user", "content": "Score it."},
+            ],
+            num_predict=120,
+            json_schema={"type": "object"},
+        )
+    )
+    messages = seen["body"]["messages"]
+    assert any("json" in message["content"].lower() for message in messages)
+    # The caller's message text is otherwise untouched.
+    assert messages[0]["content"].startswith("You are a debate coach.")
+    assert seen["body"]["response_format"] == {"type": "json_object"}
+
+
+def test_json_instruction_is_not_used_for_streaming(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY="sk-test",
+    )
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        body = "\n".join(
+            [
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}",
+                "data: [DONE]",
+            ]
+        )
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    _transport(handler)
+
+    async def drain():
+        async for _ in providers.stream([{"role": "user", "content": "hello"}]):
+            pass
+
+    asyncio.run(drain())
+    messages = seen["body"]["messages"]
+    assert not any("json" in message["content"].lower() for message in messages)
+    assert "response_format" not in seen["body"]
+
+
 def test_hosted_stream_yields_deltas_and_skips_keep_alives(monkeypatch):
     _env(monkeypatch, LLM_PROVIDER="openai", OPENAI_API_KEY="sk-test")
     body = "\n".join(

@@ -103,6 +103,29 @@ def _headers() -> dict[str, str]:
     return headers
 
 
+def _with_json_instruction(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """OpenAI-compatible endpoints reject json_object mode when the prompt never
+    says the word 'json'. The analysis branches never did, so the review was a
+    guaranteed 400 in production. Add the instruction once, preserving the
+    caller's system message."""
+    joined = " ".join(str(message.get("content", "")) for message in messages).lower()
+    if "json" in joined:
+        return messages
+    new_messages = list(messages)
+    system_index = next(
+        (index for index, message in enumerate(new_messages) if message.get("role") == "system"),
+        None,
+    )
+    if system_index is not None:
+        new_messages[system_index] = {
+            **new_messages[system_index],
+            "content": f"{new_messages[system_index]['content']}\nRespond with JSON only.",
+        }
+    else:
+        new_messages.insert(0, {"role": "system", "content": "Respond with JSON only."})
+    return new_messages
+
+
 def _hosted_payload(
     messages: list[dict[str, str]],
     temperature: float,
@@ -110,6 +133,8 @@ def _hosted_payload(
     json_schema: dict[str, Any] | None,
     stream: bool,
 ) -> dict[str, Any]:
+    if json_schema is not None:
+        messages = _with_json_instruction(messages)
     payload: dict[str, Any] = {
         "model": model_name(),
         "messages": messages,
