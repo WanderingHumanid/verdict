@@ -5,6 +5,8 @@ import logging
 import os
 from threading import Lock
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 STT_MODEL = os.getenv("STT_MODEL", "distil-large-v3.5").strip() or "distil-large-v3.5"
@@ -13,6 +15,16 @@ STT_COMPUTE_TYPE = os.getenv("STT_COMPUTE_TYPE", "").strip()
 STT_LANGUAGE = os.getenv("STT_LANGUAGE", "en").strip() or "en"
 STT_BEAM_SIZE = max(1, int(os.getenv("STT_BEAM_SIZE", "5")))
 STT_VAD = os.getenv("STT_VAD", "false").strip().lower() == "true"
+# Hosted OpenAI-compatible transcription (Groq, OpenAI). Free deployments use
+# this so a closing take never downloads a 1.5 GB model into a small instance.
+STT_PROVIDER = os.getenv("STT_PROVIDER", "local").strip().lower() or "local"
+STT_API_BASE = os.getenv("STT_API_BASE", "").strip().rstrip("/")
+STT_API_KEY = os.getenv("STT_API_KEY", "").strip()
+STT_API_MODEL = (
+    os.getenv("STT_API_MODEL", "whisper-large-v3-turbo").strip()
+    or "whisper-large-v3-turbo"
+)
+STT_API_TIMEOUT = max(30, int(os.getenv("STT_API_TIMEOUT", "180")))
 MAX_AUDIO_MB = max(1, int(os.getenv("MAX_AUDIO_MB", "10")))
 MAX_AUDIO_SEC = max(30, int(os.getenv("MAX_AUDIO_SEC", "180")))
 MAX_TRANSCRIBE_SEC = max(30, int(os.getenv("MAX_TRANSCRIBE_SEC", "240")))
@@ -98,8 +110,126 @@ def probe_duration(data: bytes) -> float | None:
         return None
 
 
+def _hosted_base() -> str:
+    return STT_API_BASE or os.getenv("OPENAI_BASE_URL", "").strip().rstrip("/")
+
+
+def _hosted_key() -> str:
+    return STT_API_KEY or os.getenv("OPENAI_API_KEY", "").strip()
+
+
+def _hosted_configured() -> bool:
+    """True when an OpenAI-compatible audio endpoint is fully configured."""
+    return (
+        STT_PROVIDER in {"hosted", "openai", "groq"}
+        and bool(_hosted_base())
+        and bool(_hosted_key())
+    )
+
+
+async def _post_transcription(
+    url: str,
+    headers: dict[str, str],
+    form: dict[str, str],
+    files: dict[str, tuple[str, bytes, str]],
+) -> httpx.Response:
+    """Single seam for the hosted upload, so tests never touch the network."""
+    async with httpx.AsyncClient(timeout=STT_API_TIMEOUT) as client:
+        return await client.post(url, headers=headers, data=form, files=files)
+
+
+def _seconds(value: object, fallback: float = 0.0) -> float:
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return fallback
+
+
+async def _transcribe_hosted(
+    data: bytes, filename: str, content_type: str
+) -> list[dict[str, float | str]]:
+    """Transcribe through an OpenAI-compatible /audio/transcriptions route."""
+    form = {
+        "model": STT_API_MODEL,
+        "response_format": "verbose_json",
+        "temperature": "0",
+    }
+    language = _language()
+    if language:
+        form["language"] = language
+    files = {"file": (filename or "take.webm", data, content_type or "audio/webm")}
+    try:
+        response = await _post_transcription(
+            f"{_hosted_base()}/audio/transcriptions",
+            {"Authorization": f"Bearer {_hosted_key()}"},
+            form,
+            files,
+        )
+    except httpx.TimeoutException as error:
+        raise TranscriptionTimeoutError(
+            "Hosted transcription took too long. Trim the recording and try again."
+        ) from error
+    except httpx.HTTPError as error:
+        raise TranscriptionUnavailableError(
+            f"Hosted transcription is unreachable: {error}"
+        ) from error
+
+    if response.status_code in (401, 403):
+        raise TranscriptionUnavailableError(
+            "Hosted transcription rejected the API key. Check STT_API_KEY."
+        )
+    if response.status_code == 429:
+        raise TranscriptionUnavailableError(
+            "Hosted transcription is rate-limited right now. Wait a minute and retry."
+        )
+    if response.status_code >= 400:
+        detail = ""
+        try:
+            body = response.json()
+            detail = str((body.get("error") or {}).get("message") or "")[:160]
+        except (ValueError, AttributeError):
+            pass
+        suffix = f": {detail}" if detail else ""
+        raise TranscriptionUnavailableError(
+            f"Hosted transcription failed ({response.status_code}){suffix}."
+        )
+
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise TranscriptionUnavailableError(
+            "Hosted transcription returned an unreadable response."
+        ) from error
+
+    segments = payload.get("segments") if isinstance(payload, dict) else None
+    found: list[dict[str, float | str]] = []
+    if isinstance(segments, list):
+        for segment in segments:
+            if not isinstance(segment, dict):
+                continue
+            text = str(segment.get("text") or "").strip()
+            if not text:
+                continue
+            start = _seconds(segment.get("start"))
+            end = _seconds(segment.get("end"), start)
+            found.append({"text": text, "start": start, "end": end})
+    if not found and isinstance(payload, dict):
+        text = str(payload.get("text") or "").strip()
+        if text:
+            found = [
+                {
+                    "text": text,
+                    "start": 0.0,
+                    "end": _seconds(payload.get("duration")),
+                }
+            ]
+    return found
+
+
 def transcription_available() -> bool:
-    """True when faster-whisper is installed; never loads the model."""
+    """True when a hosted route or the local faster-whisper engine is ready."""
+    if _hosted_configured():
+        return True
     try:
         return importlib.util.find_spec("faster_whisper") is not None
     except (ImportError, ValueError):
@@ -167,6 +297,9 @@ async def transcribe_audio(
     known_duration = probe_duration(data)
     if known_duration is not None:
         check_duration(known_duration)
+    if _hosted_configured():
+        # A small free instance must not download or hold a Whisper model.
+        return await _transcribe_hosted(data, filename, content_type)
     # Loading (and downloading) the model must not block the event loop: a
     # voice socket would miss its keepalive and drop mid-turn.
     model = await asyncio.to_thread(_load_model)

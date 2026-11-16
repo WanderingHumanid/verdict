@@ -83,23 +83,28 @@ The API verifies the JWT against Supabase and holds **no database key** — that
 | Variable | Value |
 | --- | --- |
 | `SUPABASE_URL` ● | your Supabase project URL |
-| `OPENAI_API_KEY` ● | your Token Harbor key |
-| `OPENAI_BASE_URL` | `https://tokenharbor.ai/v1` |
-| `OPENAI_MODEL` | `deepseek-v4.1-flash:free` |
+| `OPENAI_API_KEY` ● | your Groq key |
+| `OPENAI_BASE_URL` | `https://api.groq.com/openai/v1` |
+| `OPENAI_MODEL` | `openai/gpt-oss-20b` |
 | `WEB_ORIGIN` | `https://your-frontend.pages.dev` (exact origin, comma-separated if several) |
 | `ALLOWED_HOSTS` | `your-api.onrender.com` (the API host, no `https://`) |
 | `LLM_PROVIDER` | `openai` |
-| `OPENAI_JSON_MODE` | `json_object` — free models may reject `json_schema`; the app validates and repairs anyway |
+| `OPENAI_JSON_MODE` | `json_object` |
+| `STT_PROVIDER` | `hosted` — sends closing takes to Groq Whisper instead of downloading a model |
+| `STT_API_MODEL` | `whisper-large-v3-turbo` |
 | `DEPLOYMENT_ENV` | `public` — enforces https origins and explicit hosts |
 | `MODEL_WARMUP` | `off` — there is no Ollama to warm |
 | `VOICE_TTS` | `off` — browser speech output (see §6) |
-| `RATE_LIMIT_PER_MINUTE` | `60` — matches Token Harbor's account cap |
+| `RATE_LIMIT_PER_MINUTE` | `60` |
 | `MODEL_RATE_LIMIT_PER_MINUTE` | `12` — leave room for several users |
 | `MAX_ACTIVE_STREAMS` | `2` |
 
+`STT_API_BASE` and `STT_API_KEY` can be left empty: hosted transcription falls back to `OPENAI_BASE_URL` / `OPENAI_API_KEY`. Set them only when speech lives on a different provider than chat.
+
 4. After deploy, check `https://your-api.onrender.com/api/health`. Expect:
    - `"provider": "OpenAI-compatible endpoint"`
-   - `"model": "deepseek-v4.1-flash:free"`
+   - `"model": "openai/gpt-oss-20b"`
+   - `"transcription": "ready"`
    - `"status": "ready"` once the first request succeeds.
 
 **Note:** `Settings → Local model` has no effect on the hosted path — `use_model()` only applies to local Ollama models. The API uses `OPENAI_MODEL` for every call. Remove or ignore that control in the deployed build if it confuses teammates.
@@ -146,9 +151,9 @@ The local voice pipeline (faster-whisper for input, Kokoro for output) is design
 
 ### Easiest (recommended for the team build)
 - **Output:** `VOICE_TTS=off`. The app already falls back to the browser's `speechSynthesis`; replies are read aloud at no cost and with no model files. Chrome/Edge work best.
-- **Input:** use **typed turns**. The app deliberately does not use browser `SpeechRecognition` for input because Chrome uploads audio to a cloud service. Keeping typed input preserves the project's privacy claim.
-- **Delivery takes:** skip them. The verdict supports this — Delivery is dropped and the other four weights are rescaled, with the gap disclosed.
-- Result: typed debate + spoken opponent. Fully free, no downloads, no GPU, no audio storage.
+- **Input:** use **typed turns**, or the browser-speech test flag below.
+- **Delivery takes:** work. `STT_PROVIDER=hosted` sends the closing audio to Groq's Whisper endpoint, which returns the segment timestamps the delivery scorer needs. No Whisper model is downloaded, so a 512 MB instance stays alive.
+- Result: typed or browser-spoken debate + spoken opponent + a complete closing take and weighted verdict. Fully free, no model downloads, no audio storage.
 
 ### Full voice on a free Hugging Face Space (optional)
 Only worth it if you want voice inside the deployed app rather than on your laptop.
@@ -175,26 +180,29 @@ Token Harbor is **text-only** (DeepSeek V4.1 Flash, MiMo V2.6 Flash, TH-Rudder) 
 | Provider | What | Free allowance | Card? |
 | --- | --- | --- | --- |
 | Browser `speechSynthesis` | TTS | unlimited; built into Chrome/Edge, already wired via `VOICE_TTS=off` | none |
-| Browser `SpeechRecognition` | STT | free, but Chrome uploads audio to Google — deliberately **not used** in this project | none |
+| Browser `SpeechRecognition` | STT | free, but Chrome uploads audio to Google — used only behind `VITE_BROWSER_SPEECH=1` for the team test build | none |
 | **Groq free** | STT: `whisper-large-v3`, `whisper-large-v3-turbo` | **20 req/min, 2,000 req/day, 7,200 audio-sec/hour, 28,800 audio-sec/day (~8 h/day)**, 100 MB files | no |
 | Groq | TTS: `canopylabs/orpheus-v1-english` | docs list 10 req/min, 100 req/day on Free, but the models page marks Orpheus *preview* and priced — verify in your dashboard | no |
 | **Cloudflare Workers AI** | STT + TTS: `@cf/openai/whisper-large-v3-turbo` + `@cf/myshell-ai/melotts` | **10,000 Neurons/day total**; Whisper-turbo 46.63 neurons/audio-min (~214 min/day), MeloTTS 18.63 neurons/audio-min (~536 min/day) | no |
 | AssemblyAI | STT | one-time $50 trial credit, not a standing free tier | no |
 
-**Best API combo if you want deployed voice:** Groq Whisper-turbo for input + browser `speechSynthesis` for output. Largest free audio allowance, OpenAI-compatible endpoint, and `verbose_json` returns the segment timestamps the delivery scorer needs. Cloudflare Workers AI is the all-in-one alternative but shares one 10k-neuron/day budget between STT and TTS.
+**Best API combo if you want deployed voice:** Groq Whisper-turbo for input + browser `speechSynthesis` for output. Largest free audio allowance, OpenAI-compatible endpoint, and `verbose_json` returns the segment timestamps the delivery scorer needs. This is now wired for **closing takes** (`STT_PROVIDER=hosted`). Spoken debate turns still use the browser-speech test flag or the local engine; moving `/ws/voice` onto hosted Whisper is a possible next step. Cloudflare Workers AI is the all-in-one alternative but shares one 10k-neuron/day budget between STT and TTS.
 
-**Reality check:** swapping speech providers is a **code change, not an env var**. The local engines live in `ai-backend/app/speech.py` (`transcribe_audio`, using faster-whisper) and `ai-backend/app/voice/tts.py` (KokoroEngine). The voice pipeline (`voice/pipeline.py`) also relies on faster-whisper's `no_speech_prob` and `avg_logprob` for its recognition gate, and delivery needs word-level timestamps — an API backend must supply equivalents or use a fallback. Until that work is done, the free deployment stays typed-input + browser-spoken-output.
+**Reality check:** the closing-take path in `ai-backend/app/speech.py` now speaks both languages: local faster-whisper (`STT_PROVIDER=local`) or any OpenAI-compatible `/audio/transcriptions` route (`STT_PROVIDER=hosted`). The live voice room still uses `voice/stt.py` (local faster-whisper) for its audio turns, and Kokoro remains local-only.
 
 ---
 
 ## 7. Verification checklist
 
 ```bash
-# Token Harbor key works and the model id is callable
-curl https://tokenharbor.ai/v1/chat/completions \
-  -H "Authorization: Bearer $TOKEN_HARBOR_API_KEY" \
+# Groq key works and the model id is callable
+curl https://api.groq.com/openai/v1/chat/completions \
+  -H "Authorization: Bearer $GROQ_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"deepseek-v4.1-flash:free","messages":[{"role":"user","content":"Say OK"}]}'
+  -d '{"model":"openai/gpt-oss-20b","messages":[{"role":"user","content":"Say OK"}]}'
+
+# Closing-take transcription works (after signing in and recording one)
+# API health should show "transcription": "ready".
 
 # API health
 curl https://your-api.onrender.com/api/health
@@ -207,8 +215,8 @@ Then in the browser: sign in → one typed turn → check `drafting → checked`
 ## 8. Gotchas
 
 - **Cold starts:** Render free takes ~1 minute to wake after 15 minutes idle; an HF free Space sleeps after ~48 hours. Hit the URL a couple of minutes before a demo.
-- **Free allowance size is not published.** Watch the dashboard percentage. Exhausted `:free` routes stop rather than charging you.
-- **Don't paste the API key into the browser or git.** It belongs in Space Secrets only; `VITE_` variables are public.
-- **Rate limits are per account and per IP.** A whole class on one network shares the IP cap (100/min, 3,000/hour) and the account cap (60/min, 1,800/hour).
+- **Groq free limits:** `openai/gpt-oss-20b` allows 30 requests/min and 1,000/day at 8K tokens/min. A verdict fans out several calls, so a full review of a long round can approach the minute limit. If reviews start returning 429, wait a minute or shorten the round.
+- **Groq Whisper limits:** 20 requests/min, 2,000/day, and 7,200 audio-seconds/hour (~2 hours) for `whisper-large-v3-turbo`. Each closing take is one request, so a demo will not come close.
+- **Don't paste the API key into the browser or git.** It belongs in the host's environment only; `VITE_` variables are public.
 - **Supabase free pauses after 1 week of inactivity**; visiting the project resumes it.
-- **Token Harbor free routes may retain text.** Don't put personal data into practice rounds.
+- **Groq's free tier may retain prompts.** Don't put personal data into practice rounds.

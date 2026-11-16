@@ -5,6 +5,7 @@ import sys
 import time
 import types
 
+import httpx
 import pytest
 
 from app import speech
@@ -55,10 +56,109 @@ def _configure(monkeypatch, **overrides):
         "STT_LANGUAGE": "en",
         "STT_BEAM_SIZE": 5,
         "STT_VAD": False,
+        "STT_PROVIDER": "local",
+        "STT_API_BASE": "",
+        "STT_API_KEY": "",
+        "STT_API_MODEL": "whisper-large-v3-turbo",
     }
     settings.update(overrides)
     for name, value in settings.items():
         monkeypatch.setattr(speech, name, value)
+
+
+def _configure_hosted(monkeypatch, **overrides):
+    settings = {
+        "STT_PROVIDER": "hosted",
+        "STT_API_BASE": "https://api.groq.com/openai/v1",
+        "STT_API_KEY": "test-key",
+    }
+    settings.update(overrides)
+    _configure(monkeypatch, **settings)
+
+
+def test_hosted_transcription_uploads_audio_and_keeps_segment_times(monkeypatch):
+    _configure_hosted(monkeypatch)
+    calls = _install_fake(monkeypatch)
+    seen: dict[str, object] = {}
+
+    async def fake_post(url, headers, form, files):
+        seen["url"] = url
+        seen["headers"] = headers
+        seen["form"] = form
+        seen["files"] = files
+        return httpx.Response(
+            200,
+            json={
+                "text": "hello there",
+                "segments": [
+                    {"start": 0.2, "end": 1.4, "text": " hello "},
+                    {"start": 1.4, "end": 2.9, "text": "there"},
+                ],
+            },
+        )
+
+    monkeypatch.setattr(speech, "_post_transcription", fake_post)
+
+    segments = asyncio.run(speech.transcribe_audio(WEBM, "closing.webm", "audio/webm"))
+
+    assert seen["url"] == "https://api.groq.com/openai/v1/audio/transcriptions"
+    assert seen["headers"] == {"Authorization": "Bearer test-key"}
+    assert seen["form"]["model"] == "whisper-large-v3-turbo"
+    assert seen["form"]["response_format"] == "verbose_json"
+    assert seen["form"]["language"] == "en"
+    assert seen["files"]["file"][0] == "closing.webm"
+    assert segments == [
+        {"text": "hello", "start": 0.2, "end": 1.4},
+        {"text": "there", "start": 1.4, "end": 2.9},
+    ]
+    # The local model must not load on a hosted deployment.
+    assert calls["init"] == []
+
+
+def test_hosted_transcription_reports_rate_limits_and_bad_keys(monkeypatch):
+    _configure_hosted(monkeypatch)
+
+    async def limited(*_args, **_kwargs):
+        return httpx.Response(429, json={"error": {"message": "rate limit"}})
+
+    monkeypatch.setattr(speech, "_post_transcription", limited)
+    with pytest.raises(speech.TranscriptionUnavailableError, match="rate-limited"):
+        asyncio.run(speech.transcribe_audio(WEBM, "closing.webm", "audio/webm"))
+
+    async def rejected(*_args, **_kwargs):
+        return httpx.Response(401, json={"error": {"message": "bad key"}})
+
+    monkeypatch.setattr(speech, "_post_transcription", rejected)
+    with pytest.raises(speech.TranscriptionUnavailableError, match="STT_API_KEY"):
+        asyncio.run(speech.transcribe_audio(WEBM, "closing.webm", "audio/webm"))
+
+
+def test_hosted_transcription_falls_back_to_plain_text(monkeypatch):
+    _configure_hosted(monkeypatch)
+
+    async def fake_post(*_args, **_kwargs):
+        return httpx.Response(200, json={"text": " a closing thought ", "duration": 12.5})
+
+    monkeypatch.setattr(speech, "_post_transcription", fake_post)
+
+    segments = asyncio.run(speech.transcribe_audio(WEBM, "closing.webm", "audio/webm"))
+
+    assert segments == [{"text": "a closing thought", "start": 0.0, "end": 12.5}]
+
+
+def test_a_hosted_endpoint_makes_transcription_available_without_the_extra(monkeypatch):
+    _configure_hosted(monkeypatch)
+    monkeypatch.setattr(speech.importlib.util, "find_spec", lambda name: None)
+
+    assert speech.transcription_available() is True
+
+
+def test_a_hosted_endpoint_needs_a_key(monkeypatch):
+    _configure_hosted(monkeypatch, STT_API_KEY="")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr(speech.importlib.util, "find_spec", lambda name: None)
+
+    assert speech.transcription_available() is False
 
 
 def test_transcription_uses_the_configured_model_and_decoding_options(monkeypatch):
