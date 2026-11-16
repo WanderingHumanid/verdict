@@ -118,14 +118,26 @@ def _headers() -> dict[str, str]:
     return headers
 
 
-def _with_json_instruction(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """OpenAI-compatible endpoints reject json_object mode when the prompt never
-    says the word 'json'. The analysis branches never did, so the review was a
-    guaranteed 400 in production. Add the instruction once, preserving the
-    caller's system message."""
+def _with_json_instruction(
+    messages: list[dict[str, Any]], schema: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Teach the model the JSON payload we expect, whatever mode is configured.
+
+    OpenAI-compatible endpoints reject json_object mode when the prompt never
+    says the word 'json'. And a provider in json_object mode has no schema
+    channel at all, so the model invents a nearby shape that fails validation;
+    putting the schema in the prompt is the whole trick. The schema JSON is
+    small (~1 KB), and the total payload is far below any context limit.
+    """
     joined = " ".join(str(message.get("content", "")) for message in messages).lower()
-    if "json" in joined:
+    if "json" in joined and schema is None:
         return messages
+    hint = "Respond with JSON only."
+    if schema is not None:
+        hint += (
+            " Output exactly one JSON object matching this schema, with every required key "
+            f"present:\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}"
+        )
     new_messages = list(messages)
     system_index = next(
         (index for index, message in enumerate(new_messages) if message.get("role") == "system"),
@@ -134,10 +146,10 @@ def _with_json_instruction(messages: list[dict[str, Any]]) -> list[dict[str, Any
     if system_index is not None:
         new_messages[system_index] = {
             **new_messages[system_index],
-            "content": f"{new_messages[system_index]['content']}\nRespond with JSON only.",
+            "content": f"{new_messages[system_index]['content']}\n{hint}",
         }
     else:
-        new_messages.insert(0, {"role": "system", "content": "Respond with JSON only."})
+        new_messages.insert(0, {"role": "system", "content": hint})
     return new_messages
 
 
@@ -193,7 +205,7 @@ def _hosted_payload(
 ) -> dict[str, Any]:
     if json_schema is not None:
         json_schema = _inline_schema_refs(json_schema)
-        messages = _with_json_instruction(messages)
+        messages = _with_json_instruction(messages, json_schema)
     payload: dict[str, Any] = {
         "model": model_name(),
         "messages": messages,

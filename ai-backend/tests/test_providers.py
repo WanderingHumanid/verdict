@@ -145,6 +145,46 @@ def test_hosted_schema_is_sent_without_ref_markup(monkeypatch):
     )
 
 
+def test_json_object_mode_embeds_the_schema_in_the_prompt(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY="sk-test",
+        OPENAI_JSON_MODE="json_object",
+    )
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    _transport(handler)
+    schema = {
+        "type": "object",
+        "properties": {
+            "clarity": {
+                "type": "object",
+                "properties": {"score": {"type": "integer"}, "note": {"type": "string"}},
+                "required": ["score", "note"],
+            }
+        },
+        "required": ["clarity"],
+    }
+    asyncio.run(
+        providers.chat(
+            [
+                {"role": "system", "content": "You are a careful debate coach."},
+                {"role": "user", "content": "Score it."},
+            ],
+            json_schema=schema,
+        )
+    )
+    system = seen["body"]["messages"][0]["content"].lower()
+    assert "matching this schema" in system
+    assert '"clarity"' in seen["body"]["messages"][0]["content"]
+    assert seen["body"]["response_format"] == {"type": "json_object"}
+
+
 def test_json_instruction_is_added_once_for_hosted_json_calls(monkeypatch):
     _env(
         monkeypatch,
