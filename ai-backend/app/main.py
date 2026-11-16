@@ -11,6 +11,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from httpx import HTTPError
 from starlette.requests import Request
+from starlette.types import Receive, Scope, Send
 
 from .agents.debate import check_reply, guard_diagnostics, respond_stream
 from .agents.guard import classify_turn, redirect_reply
@@ -57,6 +58,22 @@ from .speech import (
 )
 from .usage_limits import follow_up_limiter
 from .voice.routes import router as voice_router
+
+
+class HealthCheckTrustedHost(TrustedHostMiddleware):
+    """Validate hosts for the app, but let platform probes reach /api/health.
+
+    Free hosts run health checks from internal addresses with a Host header
+    that is not the public service hostname. The endpoint only reports status,
+    so it can safely skip host validation.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("path") == "/api/health":
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
 
 # The agent graphs log through logging.info; LOG_LEVEL=WARNING silences them.
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
@@ -163,7 +180,7 @@ DEPLOYMENT_ENV = validate_deployment(
     origins=origins,
     allowed_hosts=allowed_hosts,
 )
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+app.add_middleware(HealthCheckTrustedHost, allowed_hosts=allowed_hosts)
 app.include_router(voice_router)
 app.add_middleware(
     CORSMiddleware,
