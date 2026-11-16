@@ -78,6 +78,22 @@ export async function saveProfile(userId: string, profile: LearnerProfile) {
 }
 
 /**
+ * Save only the coach, model and appearance settings.
+ *
+ * This is the safe write when the profile read failed. It deliberately does
+ * not include profile columns, so a blank form cannot overwrite the answers
+ * that failed to load. The upsert updates just app_settings on an existing
+ * row (or creates a new row with defaults if the account has no profile yet).
+ */
+export async function saveProfileAppSettings(userId: string, appSettings: ApplicationSettings) {
+  const { error } = await requireClient().from("profiles").upsert({
+    user_id: userId,
+    app_settings: appSettings,
+  }, { onConflict: "user_id" });
+  if (error) throw error;
+}
+
+/**
  * Record that the one-time setup sheet is finished for this account.
  *
  * A separate update rather than a full profile write: the sheet may be

@@ -6,7 +6,8 @@ import { TARGET_SAMPLE_RATE, mergeChunks, trimSilence, wavFromChunks } from "../
  * Microphone capture for voice turns.
  *
  * Two paths, deliberately:
- *  - push to talk records raw samples and builds a 16 kHz WAV on release;
+ *  - tap to talk records raw samples and builds a 16 kHz WAV when the learner
+ *    taps the microphone a second time;
  *  - hands-free runs Silero VAD in the page (WASM, no network) and hands over
  *    the clip it isolated.
  *
@@ -34,6 +35,13 @@ const AUDIO_CONSTRAINTS: MediaStreamConstraints = {
   },
 };
 
+/**
+ * A tapped turn has no natural end the way a held button had, so the capture
+ * is closed on a timer. Two minutes is far longer than a debate turn and short
+ * enough that a forgotten recording cannot run for the whole round.
+ */
+const MAX_TAP_TALK_MS = 120_000;
+
 export function useSpeechInput(options: Options) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -44,6 +52,8 @@ export function useSpeechInput(options: Options) {
   const chunksRef = useRef<Float32Array[]>([]);
   const recordingRef = useRef(false);
   const pushToTalkPressedRef = useRef(false);
+  const capTimerRef = useRef(0);
+  const cappedRef = useRef(false);
   const startingVadRef = useRef(false);
   const mountedRef = useRef(true);
   const startedAtRef = useRef(0);
@@ -56,20 +66,28 @@ export function useSpeechInput(options: Options) {
   const [handsFree, setHandsFree] = useState(false);
   const [startingHandsFree, setStartingHandsFree] = useState(false);
 
-  const release = useCallback(() => {
+  /** Disconnect the capture graph and forget that a turn is open. */
+  const teardownGraph = useCallback(() => {
+    window.clearTimeout(capTimerRef.current);
+    capTimerRef.current = 0;
     recordingRef.current = false;
     setLevel(0);
-    setNotice("");
     pushToTalkPressedRef.current = false;
     sourceRef.current?.disconnect();
     sourceRef.current = null;
     processorRef.current?.disconnect();
     processorRef.current = null;
+  }, []);
+
+  /** Give the microphone back to the browser and close the capture context. */
+  const release = useCallback(() => {
+    teardownGraph();
+    setNotice("");
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     void contextRef.current?.close().catch(() => {});
     contextRef.current = null;
-  }, []);
+  }, [teardownGraph]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -98,6 +116,31 @@ export function useSpeechInput(options: Options) {
     return streamRef.current;
   }, []);
 
+  const stopPushToTalk = useCallback(() => {
+    pushToTalkPressedRef.current = false;
+    if (!recordingRef.current) return;
+    const rate = contextRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+    const durationMs = performance.now() - startedAtRef.current;
+    const blob = wavFromChunks(chunksRef.current, rate);
+    chunksRef.current = [];
+    const capped = cappedRef.current;
+    cappedRef.current = false;
+    teardownGraph();
+    setListening(false);
+    // Hand the microphone back so the browser stops showing it as live
+    // between turns. The next tap asks for it again.
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (blob.size < 2 * 44 + TARGET_SAMPLE_RATE) {
+      // Under ~0.5 s of audio: a click, not a turn.
+      setNotice("That was too short to send — tap the microphone and speak for a moment.");
+      return;
+    }
+    setNotice(capped ? "Recording stopped at the two-minute limit." : "");
+    optionsRef.current.onSpeechEnd();
+    optionsRef.current.onUtterance({ blob, durationMs, mode: "push_to_talk" });
+  }, [teardownGraph]);
+
   const startPushToTalk = useCallback(async () => {
     if (pushToTalkPressedRef.current || recordingRef.current) return;
     pushToTalkPressedRef.current = true;
@@ -105,8 +148,9 @@ export function useSpeechInput(options: Options) {
     setNotice("");
     try {
       const stream = await ensureStream();
-      // getUserMedia can resolve after the learner has already released the
-      // button while accepting the browser's permission prompt.
+      // getUserMedia can resolve after the learner has already tapped the
+      // microphone a second time while accepting the browser's permission
+      // prompt.
       if (!pushToTalkPressedRef.current) {
         release();
         return;
@@ -132,6 +176,11 @@ export function useSpeechInput(options: Options) {
       processorRef.current = processor;
       recordingRef.current = true;
       startedAtRef.current = performance.now();
+      cappedRef.current = false;
+      capTimerRef.current = window.setTimeout(() => {
+        cappedRef.current = true;
+        stopPushToTalk();
+      }, MAX_TAP_TALK_MS);
       setListening(true);
       // Same hook the VAD path uses, so the voice room can show it is hearing
       // the learner (and clear the previous transcript) in both modes.
@@ -143,31 +192,27 @@ export function useSpeechInput(options: Options) {
       setLevel(0);
       setError("Microphone access failed. Allow the microphone, or close voice mode and type your turn.");
     }
-  }, [ensureStream, publishLevel, release]);
+  }, [ensureStream, publishLevel, release, stopPushToTalk]);
 
-  const stopPushToTalk = useCallback(() => {
-    pushToTalkPressedRef.current = false;
-    if (!recordingRef.current) return;
-    recordingRef.current = false;
-    setListening(false);
-    setLevel(0);
-    const rate = contextRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
-    const durationMs = performance.now() - startedAtRef.current;
-    const blob = wavFromChunks(chunksRef.current, rate);
-    chunksRef.current = [];
-    sourceRef.current?.disconnect();
-    sourceRef.current = null;
-    processorRef.current?.disconnect();
-    processorRef.current = null;
-    if (blob.size < 2 * 44 + TARGET_SAMPLE_RATE) {
-      // Under ~0.5 s of audio: a click, not a turn.
-      setNotice("Hold the key a little longer so the turn registers.");
+  /** Tap once to open the microphone, tap again to send the turn. */
+  const togglePushToTalk = useCallback(() => {
+    if (pushToTalkPressedRef.current) {
+      stopPushToTalk();
       return;
     }
-    setNotice("");
-    optionsRef.current.onSpeechEnd();
-    optionsRef.current.onUtterance({ blob, durationMs, mode: "push_to_talk" });
-  }, []);
+    void startPushToTalk();
+  }, [startPushToTalk, stopPushToTalk]);
+
+  /** Drop an open capture without sending it. Reports whether one was open. */
+  const cancelPushToTalk = useCallback(() => {
+    if (!pushToTalkPressedRef.current && !recordingRef.current) return false;
+    teardownGraph();
+    setListening(false);
+    chunksRef.current = [];
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    return true;
+  }, [teardownGraph]);
 
   const startHandsFree = useCallback(async () => {
     if (startingVadRef.current || handsFree) return;
@@ -176,6 +221,9 @@ export function useSpeechInput(options: Options) {
     setError("");
     setNotice("");
     try {
+      // The VAD opens the microphone itself, so an open tap-to-talk capture
+      // has to go first. The half-finished turn is dropped, not sent.
+      const cancelled = cancelPushToTalk();
       let vad = vadRef.current;
       if (!vad) {
         vad = await MicVAD.new({
@@ -227,7 +275,10 @@ export function useSpeechInput(options: Options) {
         vadRef.current = vad;
       }
       await vad.start();
-      if (mountedRef.current) setHandsFree(true);
+      if (mountedRef.current) {
+        setHandsFree(true);
+        if (cancelled) setNotice("Microphone closed — hands-free is on.");
+      }
     } catch {
       if (mountedRef.current) {
         setError("Hands-free could not start. Check microphone permission and local voice assets; push-to-talk is still available.");
@@ -237,7 +288,7 @@ export function useSpeechInput(options: Options) {
       startingVadRef.current = false;
       if (mountedRef.current) setStartingHandsFree(false);
     }
-  }, [handsFree, publishLevel]);
+  }, [cancelPushToTalk, handsFree, publishLevel]);
 
   const stopHandsFree = useCallback(async () => {
     await vadRef.current?.pause();
@@ -270,6 +321,7 @@ export function useSpeechInput(options: Options) {
     startingHandsFree,
     startPushToTalk,
     stopPushToTalk,
+    togglePushToTalk,
     startHandsFree,
     stopHandsFree,
     pause,

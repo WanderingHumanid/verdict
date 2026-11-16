@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Cpu, Download, LoaderCircle, LogOut, Trash2 } from "lucide-react";
+import { Check, Cpu, Download, LoaderCircle, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
 import { cacheApplicationSettings, LOCAL_MODEL_OPTIONS, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
-import { emptyProfile, loadProfile, saveProfile, type LearnerProfile } from "../../services/profiles";
+import { emptyProfile, loadProfile, saveProfile, saveProfileAppSettings, type LearnerProfile } from "../../services/profiles";
 import {
   FOCUS_OPTIONS,
   GOAL_OPTIONS,
@@ -36,13 +36,32 @@ const EXPERIENCE_OPTIONS: { value: NonNullable<LearnerProfile["experience"]>; la
   { value: "confident", label: "Confident" },
 ];
 
+const PROFILE_LOAD_TIMEOUT_MS = 12000;
+
+function profileLoadFailureMessage(error: unknown) {
+  const message = error && typeof error === "object" && "message" in error
+    ? String((error as { message: unknown }).message)
+    : "";
+  if (/timeout/i.test(message)) return "Your saved profile took too long to load.";
+  if (/PGRST204|42703|column .* does not exist|schema cache/i.test(message)) {
+    return "Your account database is missing a settings column. Apply the latest Supabase migrations, then retry.";
+  }
+  if (/jwt|session|401|403|unauthorized/i.test(message)) {
+    return "Your sign-in session could not read your profile. Sign out and back in, then retry.";
+  }
+  return "We couldn’t load your saved profile.";
+}
+
 export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProps) {
   const { user } = useAuth();
+  const userId = user?.id;
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [prefs, setPrefs] = useState<LearnerPrefs>(emptyPrefs);
   const [profileReady, setProfileReady] = useState(!user);
   // A failed read must not turn into a blank write that erases the account.
   const [profileSyncFailed, setProfileSyncFailed] = useState(false);
+  const [profileFailure, setProfileFailure] = useState("");
+  const [profileReloadKey, setProfileReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -64,39 +83,50 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
 
   useEffect(() => {
     let active = true;
-    if (!user) {
+    let timer: number | undefined;
+    if (!userId) {
       setProfile(emptyProfile());
       setPrefs(emptyPrefs());
       setProfileReady(true);
+      setProfileSyncFailed(false);
+      setProfileFailure("");
       return () => { active = false; };
     }
 
     setProfileReady(false);
     setProfileSyncFailed(false);
+    setProfileFailure("");
+    setNotice("");
     setProfile(emptyProfile());
-    setPrefs(loadPrefs(user.id));
-    void loadProfile(user.id)
+    setPrefs(loadPrefs(userId));
+    const timeout = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error("profile-load-timeout")), PROFILE_LOAD_TIMEOUT_MS);
+    });
+    void Promise.race([loadProfile(userId), timeout])
       .then((loaded) => {
         if (!active || !loaded) return;
         setProfile(loaded);
         const savedPrefs = prefsFromProfile(loaded);
         if (hasAnswers(savedPrefs)) {
           setPrefs(savedPrefs);
-          savePrefs(user.id, savedPrefs);
+          savePrefs(userId, savedPrefs);
           markOnboardingDone(user.id);
         }
       })
-      .catch(() => {
-        if (active) {
-          setProfileSyncFailed(true);
-          setNotice("We couldn’t reach your account settings. Reload the page before saving, so a blank form cannot overwrite what is stored.");
-        }
+      .catch((error: unknown) => {
+        if (!active) return;
+        setProfileSyncFailed(true);
+        setProfileFailure(profileLoadFailureMessage(error));
       })
       .finally(() => {
+        if (timer !== undefined) window.clearTimeout(timer);
         if (active) setProfileReady(true);
       });
-    return () => { active = false; };
-  }, [user]);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [userId, profileReloadKey]);
 
   function updateSettings(patch: Partial<ApplicationSettings>) {
     onChange({ ...settings, ...patch });
@@ -123,12 +153,33 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
     setNotice("");
   }
 
+  function retryProfile() {
+    if (!user || !profileReady || saving) return;
+    setNotice("");
+    setProfileReloadKey((key) => key + 1);
+  }
+
   async function save() {
-    if (!user || saving || !profileReady || profileSyncFailed) return;
+    if (!user || saving || !profileReady) return;
     setSaving(true);
     setNotice("");
-    const stamped = stampPrefs({ ...prefs, experience: profile.experience });
     const cached = cacheApplicationSettings(user.id, settings);
+    if (profileSyncFailed) {
+      try {
+        await saveProfileAppSettings(user.id, settings);
+        setNotice(cached
+          ? "Coach, model and appearance settings are saved. Your profile was left unchanged because it did not load."
+          : "Coach, model and appearance settings are saved for this device. Your profile was left unchanged because it did not load.");
+      } catch {
+        setNotice(cached
+          ? "Saved on this device, but the account sync failed. Your profile was left unchanged."
+          : "Browser storage is unavailable and the account sync failed. Your profile was left unchanged.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    const stamped = stampPrefs({ ...prefs, experience: profile.experience });
     savePrefs(user.id, stamped);
     markOnboardingDone(user.id);
     const nextProfile: LearnerProfile = {
@@ -257,7 +308,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
               <div><h2 id="profile-settings-title">Your profile</h2><p>Keep the basics and delivery privacy choice that shape your account.</p></div>
             </div>
             {profileReady ? (
-              <div className="settings-profile-grid">
+              <fieldset className="settings-fieldset settings-profile-grid" disabled={profileSyncFailed}>
                 <label className="settings-field">
                   <span>Name shown in Verdict</span>
                   <input type="text" value={profile.display_name ?? ""} maxLength={80} onChange={(event) => updateProfile({ display_name: event.target.value })} placeholder="Your name" />
@@ -277,11 +328,12 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
                   <input type="checkbox" checked={profile.retain_audio} onChange={(event) => updateProfile({ retain_audio: event.target.checked })} />
                   <span><b>Keep delivery recordings in my archive</b><small>Off by default. When off, recordings are discarded after transcription.</small></span>
                 </label>
-              </div>
+              </fieldset>
             ) : (
               <p className="settings-loading" role="status"><LoaderCircle size={16} className="spin" /> Loading your profile…</p>
             )}
-            {user && <div className="settings-account-actions"><span>Signed in as <b>{user.email}</b></span><button type="button" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? <LoaderCircle size={15} className="spin" /> : <LogOut size={15} />}{signingOut ? "Signing out" : "Sign out"}</button></div>}
+            {profileSyncFailed && <p className="settings-account-note">Profile fields are paused until your saved profile loads. Use “Retry profile” below.</p>}
+            {user && <div className="settings-account-actions"><span>Signed in on this device</span><button type="button" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? <LoaderCircle size={15} className="spin" /> : <LogOut size={15} />}{signingOut ? "Signing out" : "Sign out"}</button></div>}
           </section>
 
           <section className="settings-section" id="settings-practice" aria-labelledby="practice-settings-title">
@@ -291,7 +343,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
             {!profileReady ? (
               <p className="settings-loading" role="status"><LoaderCircle size={16} className="spin" /> Loading practice preferences…</p>
             ) : (
-              <>
+              <fieldset className="settings-fieldset" disabled={profileSyncFailed}>
                 <fieldset className="settings-choice-field">
                   <legend>Where do you practise?</legend>
                   <div className="settings-choice-list">
@@ -329,7 +381,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
                   <div><span>YOUR CURRENT STARTING POINT</span><p>{recommendation.reason}</p></div>
                   <dl><div><dt>Opponent</dt><dd>{personaFor(recommendation.persona).name}</dd></div><div><dt>Pressure</dt><dd>{difficultyFor(recommendation.difficulty).label}</dd></div><div><dt>Round</dt><dd>{recommendation.duration} min</dd></div></dl>
                 </div>
-              </>
+              </fieldset>
             )}
           </section>
 
@@ -411,8 +463,22 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
           </section>
 
           <footer className="settings-footer">
-            <p className={notice ? "has-notice" : ""} role="status">{notice || "Save profile, practice preferences, coach and appearance changes together."}</p>
-            <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady || profileSyncFailed}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{saving ? "Saving" : "Save all settings"}</button>
+            <div className="settings-footer-copy">
+              <p className={notice ? "has-notice" : ""} role="status">
+                {notice || (profileSyncFailed
+                  ? `${profileFailure || "Your saved profile did not load."} Coach, model and appearance settings can still be saved.`
+                  : "Save profile, practice preferences, coach and appearance changes together.")}
+              </p>
+              {profileSyncFailed && (
+                <button className="settings-inline-action" type="button" onClick={retryProfile} disabled={!profileReady || saving}>
+                  <RefreshCw size={14} /> Retry profile
+                </button>
+              )}
+            </div>
+            <button className="settings-save" type="button" onClick={() => void save()} disabled={saving || !profileReady}>
+              {saving || !profileReady ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
+              {saving ? "Saving" : !profileReady ? "Loading profile" : profileSyncFailed ? "Save app settings" : "Save all settings"}
+            </button>
           </footer>
         </div>
       </div>

@@ -77,13 +77,45 @@ def _turns(rebuttal: str) -> list[dict]:
 DELIVERY = {
     "report": {
         "communication_score": 5,
+        "content_reviewable": True,
         "drills": [{"pattern": "rushed", "start": 12.0, "what_happened": "clipped"}],
     }
 }
 
+INVALID_DELIVERY = {
+    "report": {
+        "communication_score": 1,
+        "content_reviewable": False,
+        "content_note": (
+            "This take repeated the on-screen closing instructions instead of making a "
+            "closing argument, so delivery is scored 1/5; pace alone cannot earn credit."
+        ),
+        "drills": [{"pattern": "rushed", "start": 0.0, "what_happened": "spoke quickly"}],
+    }
+}
 
-def _run(report: dict, delivery: dict | None = None, turns: list[dict] | None = None):
-    return asyncio.run(judge_with_graph(report, delivery, turns))
+
+TOPIC = "Should the city fund the library with a levy?"
+POSITION = "for"
+
+
+def _run(
+    report: dict,
+    delivery: dict | None = None,
+    turns: list[dict] | None = None,
+    *,
+    topic: str = TOPIC,
+    position: str = POSITION,
+):
+    return asyncio.run(
+        judge_with_graph(
+            report,
+            delivery,
+            turns,
+            topic=topic,
+            learner_position=position,
+        )
+    )
 
 
 def _dim(verdict: dict, key: str) -> dict:
@@ -155,6 +187,28 @@ def test_a_delivery_review_moves_the_communication_score():
     communication = _dim(verdict, "communication")
     assert communication["score"] == 5.0
     assert communication["citations"]
+
+
+def test_invalid_content_explains_the_delivery_score_instead_of_citing_pace():
+    verdict, _gaps = _run(_report(), INVALID_DELIVERY, _turns(DIRECT_REBUTTAL))
+    communication = _dim(verdict, "communication")
+    assert communication["score"] == 1.0
+    assert "on-screen closing instructions" in communication["note"]
+    assert communication["citations"] == [f"Content: {INVALID_DELIVERY['report']['content_note']}"]
+
+
+def test_a_delivery_without_a_content_verdict_is_not_scored_as_passing():
+    delivery = {
+        "report": {
+            "communication_score": 5,
+            "drills": [{"pattern": "rushed", "start": 0.0, "what_happened": "quick"}],
+        }
+    }
+    verdict, _gaps = _run(_report(), delivery, _turns(DIRECT_REBUTTAL))
+    communication = _dim(verdict, "communication")
+    assert communication["score"] == 1.0
+    assert "no reviewable content verdict" in communication["note"]
+    assert communication["citations"] == []
 
 
 def test_fallacy_quotes_are_cited_in_the_logic_dimension():
@@ -306,6 +360,66 @@ def test_too_few_scored_dimensions_produce_no_verdict():
     verdict, gaps = _run(report, {}, [])
     assert verdict is None
     assert gaps
+
+
+ANTI_CASE = (
+    "A city levy is unfair to renters, so the city should not fund the library with it."
+)
+
+
+def _case_turns(case: str) -> list[dict]:
+    return [
+        {"speaker": "opponent", "content": "Open: defend your funding model.", "kind": "standard"},
+        {"speaker": "learner", "content": case, "kind": "standard"},
+        {"speaker": "opponent", "content": CHALLENGE, "kind": "challenge"},
+        {"speaker": "learner", "content": DIRECT_REBUTTAL, "kind": "standard"},
+    ]
+
+
+def test_the_same_case_scores_lower_on_the_wrong_side():
+    """Identical words, opposite selections: the verdict cannot be side-blind."""
+    aligned, _ = _run(_report(), DELIVERY, _turns(DIRECT_REBUTTAL), position="for")
+    opposed, _ = _run(_report(), DELIVERY, _turns(DIRECT_REBUTTAL), position="against")
+    assert _dim(aligned, "argument")["score"] > _dim(opposed, "argument")["score"]
+    assert _dim(opposed, "argument")["score"] == 2.0
+    assert opposed["overall"] < aligned["overall"]
+
+
+def test_the_capped_argument_explains_which_side_the_case_actually_argues():
+    verdict, _gaps = _run(
+        _report(), DELIVERY, _turns(DIRECT_REBUTTAL), position="against"
+    )
+    argument = _dim(verdict, "argument")
+    assert "argues for the motion" in argument["note"]
+    assert "chose Against" in argument["note"]
+    assert "capped at 2/5" in argument["note"]
+    assert any("argues for the motion" in citation for citation in argument["citations"])
+
+
+def test_a_case_that_opposes_the_motion_is_not_capped_when_against_was_chosen():
+    aligned, _ = _run(_report(), {}, _case_turns(ANTI_CASE), position="against")
+    opposed, _ = _run(_report(), {}, _case_turns(ANTI_CASE), position="for")
+    assert _dim(aligned, "argument")["score"] > _dim(opposed, "argument")["score"]
+    assert _dim(opposed, "argument")["score"] == 2.0
+    assert "argues against the motion" in _dim(opposed, "argument")["note"]
+
+
+def test_a_case_without_a_clear_side_is_not_capped_from_a_guess():
+    unclear = "The library matters to this city."
+    verdict, _gaps = _run(_report(), {}, _case_turns(unclear), position="against")
+    argument = _dim(verdict, "argument")
+    assert argument["score"] > 2.0
+    assert "capped" not in argument["note"]
+    assert argument["citations"] == []
+
+
+def test_a_missing_motion_or_side_is_left_alone_instead_of_guessed():
+    verdict, _gaps = _run(
+        _report(), {}, _turns(DIRECT_REBUTTAL), topic="", position=""
+    )
+    argument = _dim(verdict, "argument")
+    assert argument["score"] > 2.0
+    assert "capped" not in argument["note"]
 
 
 def test_delivery_signals_count_words_pauses_and_fillers():

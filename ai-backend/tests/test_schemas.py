@@ -166,6 +166,8 @@ def test_scores_stay_inside_the_rubric():
 def test_a_rubric_only_report_can_be_judged_before_the_other_branches_finish():
     request = JudgeRequest.model_validate(
         {
+            "topic": "Should the city fund the library with a levy?",
+            "learner_position": "for",
             "report": {
                 "ratings": {
                     "clarity": {"score": 4, "note": "clear"},

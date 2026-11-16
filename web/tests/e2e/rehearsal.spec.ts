@@ -451,18 +451,62 @@ test("a complete spoken turn sends microphone audio and renders both transcript 
 
   await page.getByRole("button", { name: "Open voice debate" }).click();
   const dialog = page.getByRole("dialog");
-  const microphone = dialog.getByRole("button", { name: "Hold to speak your turn" });
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
   await expect(microphone).toBeEnabled();
-  await microphone.hover();
-  await page.mouse.down();
-  await expect(dialog.getByRole("button", { name: "Release to send your spoken turn" })).toBeVisible();
+  await microphone.click();
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toBeVisible();
   await page.waitForTimeout(1200);
-  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Tap again to send your spoken turn" }).click();
 
   await expect.poll(() => received.filter((message) => message === "binary").length).toBeGreaterThan(0);
   await expect(dialog.locator(".voice-line.learner").getByText(SPOKEN_LEARNER)).toBeVisible();
   await expect(dialog.locator(".voice-line.opponent").getByText(SPOKEN_OPPONENT)).toBeVisible();
   expect(received).toContain("utterance_start");
+});
+
+test("the microphone opens on the first tap and closes on the second", async ({ page }) => {
+  await mockDebateApi(page);
+  await mockVoiceRoom(page);
+  await startRehearsal(page);
+
+  await page.getByRole("button", { name: "Open voice debate" }).click();
+  const dialog = page.getByRole("dialog");
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
+  await expect(microphone).toBeEnabled();
+
+  // The first tap opens the microphone and it stays open.
+  await microphone.click();
+  const recording = dialog.getByRole("button", { name: "Tap again to send your spoken turn" });
+  await expect(recording).toBeVisible();
+  await expect(recording).toHaveAttribute("aria-pressed", "true");
+
+  // Holding the pointer down is no longer what ends the turn.
+  await page.mouse.down();
+  await page.waitForTimeout(600);
+  await expect(recording).toBeVisible();
+
+  // The second tap closes the microphone and sends the turn.
+  await page.mouse.up();
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toHaveCount(0);
+  await expect(dialog.locator(".voice-line.learner")).toBeVisible();
+});
+
+test("the keyboard toggles the microphone with Space", async ({ page }) => {
+  await mockDebateApi(page);
+  await mockVoiceRoom(page);
+  await startRehearsal(page);
+
+  await page.getByRole("button", { name: "Open voice debate" }).click();
+  const dialog = page.getByRole("dialog");
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
+  await expect(microphone).toBeEnabled();
+
+  await microphone.focus();
+  await page.keyboard.press("Space");
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toBeVisible();
+
+  await page.keyboard.press("Space");
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toHaveCount(0);
 });
 
 test("a lagging playback queue never duplicates the opponent's reply", async ({ page }) => {
@@ -515,12 +559,11 @@ test("a lagging playback queue never duplicates the opponent's reply", async ({ 
 
   await page.getByRole("button", { name: "Open voice debate" }).click();
   const dialog = page.getByRole("dialog");
-  const microphone = dialog.getByRole("button", { name: "Hold to speak your turn" });
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
   await expect(microphone).toBeEnabled();
-  await microphone.hover();
-  await page.mouse.down();
+  await microphone.click();
   await page.waitForTimeout(1200);
-  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Tap again to send your spoken turn" }).click();
 
   const replyLines = dialog.locator(".voice-line.opponent").filter({ hasText: first });
   await expect(replyLines).toHaveCount(1);
@@ -542,17 +585,16 @@ test("a spoken round ends in the voice room with the closing-take choice", async
 
   await page.getByRole("button", { name: "Open voice debate" }).click();
   const dialog = page.getByRole("dialog");
-  const microphone = dialog.getByRole("button", { name: "Hold to speak your turn" });
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
   await expect(microphone).toBeEnabled();
   // The room carries the round clock, so time is visible without the arena.
   await expect(dialog.locator(".voice-clock")).toContainText(/0[45]:\d\d/);
 
   // One spoken turn, so the round has a transcript and a voice exchange.
-  await microphone.hover();
-  await page.mouse.down();
-  await expect(dialog.getByRole("button", { name: "Release to send your spoken turn" })).toBeVisible();
+  await microphone.click();
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toBeVisible();
   await page.waitForTimeout(1200);
-  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Tap again to send your spoken turn" }).click();
   await expect(dialog.locator(".voice-line.learner")).toBeVisible();
 
   // End the round with the same handler the clock calls. The arena's button
@@ -645,6 +687,8 @@ test("Act V records a closing take and reviews it with the verdict automatically
   let secondAnalysisCalls = 0;
   let closingStatement = "";
   let judgedDelivery = "";
+  let judgedTopic = "";
+  let judgedSide = "";
 
   await mockDebateApi(page);
   await page.route(/\/api\/presentation\/transcribe$/, (route) => {
@@ -670,8 +714,14 @@ test("Act V records a closing take and reviews it with the verdict automatically
     return route.fulfill({ json: report });
   });
   await page.route(/\/api\/debate\/judge$/, (route) => {
-    const payload = route.request().postDataJSON() as { delivery?: { transcript?: string } | null };
+    const payload = route.request().postDataJSON() as {
+      topic?: string;
+      learner_position?: string;
+      delivery?: { transcript?: string } | null;
+    };
     judgedDelivery = payload.delivery?.transcript ?? "";
+    judgedTopic = payload.topic ?? "";
+    judgedSide = payload.learner_position ?? "";
     return route.fulfill({ json: verdict });
   });
 
@@ -711,6 +761,9 @@ test("Act V records a closing take and reviews it with the verdict automatically
   expect(secondAnalysisCalls).toBe(0);
   expect(closingStatement).toContain("Phones away");
   expect(judgedDelivery).toContain("Phones away");
+  // The judge needs the motion and the selected side, not just the transcript.
+  expect(judgedTopic.length).toBeGreaterThan(0);
+  expect(judgedSide).toBe("against");
 });
 
 test("the weighted rank only compares rounds that scored the same dimensions", async ({ page }) => {
@@ -852,13 +905,12 @@ test("a voice closing take is handed from the room to the verdict review", async
 
   await page.getByRole("button", { name: "Open voice debate" }).click();
   const dialog = page.getByRole("dialog");
-  const microphone = dialog.getByRole("button", { name: "Hold to speak your turn" });
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
   await expect(microphone).toBeEnabled();
-  await microphone.hover();
-  await page.mouse.down();
-  await expect(dialog.getByRole("button", { name: "Release to send your spoken turn" })).toBeVisible();
+  await microphone.click();
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toBeVisible();
   await page.waitForTimeout(1200);
-  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Tap again to send your spoken turn" }).click();
   await expect(dialog.locator(".voice-line.learner")).toBeVisible();
 
   await page.evaluate(() => document.querySelector<HTMLButtonElement>(".end-button")?.click());
@@ -914,7 +966,7 @@ test("the score run can be stopped and resumed from the verdict", async ({ page 
   await expect(page.getByRole("button", { name: "Stop scoring" })).toHaveCount(0);
 });
 
-test("a brief tap on hold to speak shows an inline hint without a screen-shifting error banner", async ({
+test("a brief tap on the microphone shows an inline hint without a screen-shifting error banner", async ({
   page,
 }) => {
   await mockDebateApi(page);
@@ -945,19 +997,19 @@ test("a brief tap on hold to speak shows an inline hint without a screen-shiftin
 
   await page.getByRole("button", { name: "Open voice debate" }).click();
   const dialog = page.getByRole("dialog");
-  const microphone = dialog.getByRole("button", { name: "Hold to speak your turn" });
+  const microphone = dialog.getByRole("button", { name: "Tap to speak your turn" });
   await expect(microphone).toBeEnabled();
 
-  // Quick tap: mouse down and immediate mouse up (< 500ms)
-  await microphone.hover();
-  await page.mouse.down();
+  // Quick tap: open the microphone, then tap it again straight away (< 500ms)
+  await microphone.click();
+  await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toBeVisible();
   await page.waitForTimeout(50);
-  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Tap again to send your spoken turn" }).click();
 
   // Ensure no error banner popup was triggered
   await expect(dialog.locator(".voice-alerts .voice-error")).toHaveCount(0);
   // Ensure the exchange empty state didn't switch to a microphone access error
   await expect(dialog.getByText(/Microphone access needs attention|Voice input needs attention/i)).toHaveCount(0);
   // Ensure the inline quiet hint is shown in the heard note
-  await expect(dialog.locator(".voice-heard-note")).toContainText("Hold the key a little longer so the turn registers.");
+  await expect(dialog.locator(".voice-heard-note")).toContainText("That was too short to send — tap the microphone and speak for a moment.");
 });

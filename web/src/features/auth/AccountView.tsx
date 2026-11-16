@@ -975,11 +975,27 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           <div className="archive-heading">
             <div><h2 id="progress-heading">Your analysis</h2><p>Strengths, focus areas, and change across your saved argument reviews.</p></div>
             <div className="archive-heading-side">
-              <span>{progress?.sessions.toString().padStart(2, "0") ?? "--"}</span>
+              {progress && <span>{progress.sessions} {progress.sessions === 1 ? "session" : "sessions"}</span>}
               <button className="dash-text-link" type="button" onClick={onDelivery}>Delivery room <ArrowUpRight size={14} /></button>
             </div>
           </div>
-          {progressLoading && <div className="archive-loading"><LoaderCircle className="spin" size={18} /> Reading your trends</div>}
+          {progressLoading && (
+            <div className="analysis-loading">
+              <p className="analysis-loading-note" role="status"><LoaderCircle className="spin" size={16} /> Reading your trends</p>
+              <div className="analysis-skeleton" aria-hidden="true">
+                <div className="analysis-skeleton-stats">
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <div key={index}><span /><b /></div>
+                  ))}
+                </div>
+                <div className="analysis-skeleton-panels">
+                  {[0, 1].map((index) => (
+                    <div className="analysis-skeleton-panel" key={index}><span /><i /><i /><i /></div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           {progressError && <div className="archive-error" role="alert">{progressError} <button className="button button-light" onClick={() => void loadProgress()}>Retry</button></div>}
           {!progressLoading && !progress && !progressError && (
             <div className="archive-empty">
@@ -1380,7 +1396,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           {appSettingsNotice && <div className="inline-notice" role="status">{appSettingsNotice}</div>}
         </section>
 
-        <section className="account-settings-block" aria-labelledby="account-security-heading">
+        <section className="account-settings-block account-security" aria-labelledby="account-security-heading">
           <div className="archive-heading">
             <div>
               <h2 id="account-security-heading">Account security</h2>

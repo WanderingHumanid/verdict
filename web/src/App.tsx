@@ -1386,7 +1386,9 @@ export default function App() {
   }, [view, sessionId]);
 
   useEffect(() => {
-    if (!recordId) return;
+    // Only a live arena writes turns. Opening a saved verdict restores the same
+    // transcript, and re-posting it would only collide with the stored rows.
+    if (view !== "arena" || !recordId) return;
     messages.forEach((message, index) => {
       if (message.pending || !message.content.trim() || savedTurnIds.current.has(message.id)) return;
       savedTurnIds.current.add(message.id);
@@ -1396,7 +1398,7 @@ export default function App() {
           setRecordNotice("This turn is still on screen, but it did not sync to your account. Check the connection before ending the rehearsal.");
         });
     });
-  }, [messages, recordId]);
+  }, [view, messages, recordId]);
 
   function startSession(prefill?: {
     topic: string;
@@ -1687,10 +1689,16 @@ export default function App() {
     setDeliveryLoading(true);
     setDeliveryError("");
     setDeliveryResult(null);
+    const debateContext = messages
+      .filter((message) => !message.pending && message.content.trim())
+      .map((message) => `${message.speaker === "learner" ? "Learner" : "Opponent"}: ${message.content.trim()}`)
+      .join("\n")
+      .slice(-6000);
     const review = reviewDeliveryTake({
       file: take.file,
       retain: take.retain,
       topic: activeTopic,
+      context: debateContext || undefined,
       sessionId: recordId,
       accessToken: session?.access_token,
       model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
@@ -1914,7 +1922,15 @@ export default function App() {
           }
         }
       }
-      const verdict = await requestJudge(scoredReport, delivery, debateTurns, session?.access_token, loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model);
+      const verdict = await requestJudge(
+        scoredReport,
+        delivery,
+        debateTurns,
+        activeTopic,
+        position,
+        session?.access_token,
+        loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
+      );
       if (sequence !== judgeSeqRef.current) return;
       setJudge(verdict);
       if (targetRecordId) {

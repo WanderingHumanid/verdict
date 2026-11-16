@@ -599,7 +599,11 @@ async def debate_judge(request: JudgeRequest) -> JudgeVerdict:
     delivery_dict = request.delivery.model_dump() if request.delivery else {}
     with use_model(request.model):
         verdict_dict, gaps = await judge_with_graph(
-            report_dict, delivery_dict, [turn.model_dump() for turn in request.turns]
+            report_dict,
+            delivery_dict,
+            [turn.model_dump() for turn in request.turns],
+            topic=request.topic,
+            learner_position=request.learner_position,
         )
     if verdict_dict is None:
         detail = "; ".join(gaps[:3]) if gaps else "Scoring failed."
@@ -697,6 +701,7 @@ async def presentation_coach(request: PresentationRequest) -> PresentationReport
                 request.topic,
                 [segment.model_dump() for segment in request.segments],
                 request.signals.model_dump(),
+                request.context,
             )
         if report is None:
             raise _delivery_error(gaps, kind)

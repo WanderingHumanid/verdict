@@ -52,6 +52,8 @@ class JudgeState(TypedDict, total=False):
     report: dict
     delivery: dict
     turns: list[DebateTurnState]
+    topic: str
+    learner_position: str
     dimensions: NotRequired[Annotated[list[dict], operator.add]]
     verdict: dict | None
     gaps: list[str]

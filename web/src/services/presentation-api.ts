@@ -13,6 +13,8 @@ export type PresentationReport = {
   transcript: string; communication_score: number; strengths: string[];
   drills: { start: number; end: number; pattern: string; what_happened: string; try_this: string; example: string }[];
   next_line: string;
+  content_reviewable?: boolean;
+  content_note?: string | null;
 };
 export type PresentationResult = {
   transcript: string; segments: PresentationSegment[]; signals: DeliverySignals;
@@ -81,6 +83,7 @@ export async function transcribePresentation(
 /** Coach an already-transcribed take, so the audio is never uploaded twice. */
 export async function coachPresentation(input: {
   topic?: string;
+  context?: string;
   segments: PresentationSegment[];
   signals: DeliverySignals;
   accessToken?: string;
@@ -96,6 +99,7 @@ export async function coachPresentation(input: {
     signal: input.signal,
     body: JSON.stringify({
       topic: input.topic,
+      context: input.context,
       segments: input.segments,
       signals: input.signals,
       model: input.model,

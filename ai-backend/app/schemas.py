@@ -231,6 +231,7 @@ class DeliverySignals(BaseModel):
 
 class PresentationRequest(BaseModel):
     topic: str | None = Field(default=None, max_length=240)
+    context: str | None = Field(default=None, max_length=6000)
     segments: list[PresentationSegment] = Field(min_length=1, max_length=60)
     signals: DeliverySignals
     model: LocalModel | None = None
@@ -251,6 +252,9 @@ class PresentationReport(BaseModel):
     strengths: list[str] = Field(min_length=1, max_length=2)
     drills: list[DrillCard] = Field(min_length=1, max_length=4)
     next_line: str = Field(min_length=1, max_length=280)
+    # Required from the model: a missing content verdict is not a pass.
+    content_reviewable: bool
+    content_note: str | None = Field(default=None, max_length=400)
 
 
 class ChallengeTurn(BaseModel):
@@ -306,6 +310,11 @@ class JudgeReport(BaseModel):
 
 
 class JudgeRequest(BaseModel):
+    # The motion and the side the learner chose, so the verdict can check that
+    # the case actually argues that side instead of scoring the side it happens
+    # to argue.
+    topic: str = Field(min_length=3, max_length=240)
+    learner_position: Literal["for", "against"]
     report: JudgeReport
     delivery: PresentationResponse | None = None
     # The debate itself, so rebuttal is scored from the learner's own replies.

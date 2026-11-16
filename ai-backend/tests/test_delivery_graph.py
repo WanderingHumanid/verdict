@@ -26,6 +26,7 @@ REPORT = {
         }
     ],
     "next_line": "Take a breath before the next point.",
+    "content_reviewable": True,
 }
 SEGMENTS = [{"text": "Good morning everyone", "start": 0.0, "end": 2.4}]
 
@@ -129,14 +130,17 @@ def test_coaching_reuses_existing_transcript_and_signals(monkeypatch):
         transcribed = True
         return SEGMENTS
 
-    async def fake_coach(_request):
+    async def fake_coach(request):
+        assert request.context == "Recent debate context"
         return PresentationReport.model_validate(REPORT)
 
     monkeypatch.setattr(delivery_graph, "transcribe_audio", fake_transcribe)
     monkeypatch.setattr(delivery_graph, "coach_delivery", fake_coach)
 
     report, gaps, kind = asyncio.run(
-        delivery_graph.coach_transcript("A topic", SEGMENTS, _signals())
+        delivery_graph.coach_transcript(
+            "A topic", SEGMENTS, _signals(), context="Recent debate context"
+        )
     )
 
     assert kind == ""
@@ -167,15 +171,17 @@ def test_the_transcribe_endpoint_returns_before_coaching(monkeypatch):
 
 
 def test_the_coach_endpoint_accepts_existing_segments(monkeypatch):
-    async def fake_coach(topic, segments, signals):
+    async def fake_coach(topic, segments, signals, context):
         assert topic == "A topic"
         assert segments == SEGMENTS
         assert signals["words"] == 3
+        assert context == "Recent debate context"
         return REPORT, [], ""
 
     monkeypatch.setattr(delivery_graph, "coach_transcript", fake_coach)
     request = PresentationRequest(
         topic="A topic",
+        context="Recent debate context",
         segments=SEGMENTS,
         signals=_signals(),
     )
@@ -221,7 +227,7 @@ def test_the_api_reports_a_silent_recording_as_a_bad_request(monkeypatch):
 
 
 def test_the_api_reports_an_incomplete_coaching_run_as_a_bad_gateway(monkeypatch):
-    async def fake_coach(_topic, _segments, _signals):
+    async def fake_coach(_topic, _segments, _signals, _context):
         return None, ["delivery coaching incomplete: bad reply"], "failed"
 
     monkeypatch.setattr(delivery_graph, "coach_transcript", fake_coach)

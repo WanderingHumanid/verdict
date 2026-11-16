@@ -227,6 +227,23 @@ TTS off the GPU is what leaves room for the 4B model to stay resident.
 
 ## Behaviour
 
+### Taking a turn
+
+The microphone button is a toggle, not a hold. One tap opens capture; the next
+tap closes it and sends the turn. It works the same with a mouse, a finger and
+the keyboard (Space or Enter on the focused button), and the button carries
+`aria-pressed` so the state is announced while the microphone is live. The
+button turns red and pulses for as long as the microphone is open, so a
+forgotten recording is visible, not just audible.
+
+Because a tapped turn has no natural end the way a held button had, three
+guards keep it honest: the browser microphone is released the moment the turn
+is sent, a turn is capped at two minutes, and a tap that captured under half a
+second is treated as a click rather than a turn. Switching on hands-free while
+the microphone is open closes the open capture first, because the VAD opens the
+device itself and the two cannot share it; that half-finished turn is dropped
+rather than sent.
+
 ### Turn end (P2)
 
 Silence timeout defaults to **1100 ms** (`VOICE_TURN_END_MS`), because debaters
@@ -394,7 +411,10 @@ The current backend suite has 425 passing tests. Voice-path coverage includes:
 
 The Playwright suite includes a full spoken turn using Chromium's fake audio
 device against the mocked API. This checks microphone capture, the voice socket
-turn, and both transcript lines in the room. It also ends a spoken round and
+turn, and both transcript lines in the room. It also checks that the
+microphone opens on the first tap and closes on the second, that holding the
+pointer down no longer ends a turn, and that a tap too short to be speech
+shows an inline hint instead of an error banner. It then ends a spoken round and
 checks that the closing-take choice appears inside the room, that a recorded
 take is handed from the room to the verdict and reviewed there automatically,
 and that the score run can be stopped and resumed. It does not measure

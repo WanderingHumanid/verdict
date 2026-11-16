@@ -117,6 +117,17 @@ def test_prioritize_never_adds_a_weak_spot_the_record_lacks():
     assert [spot["key"] for spot in reordered] == ["clarity", "practice_volume"]
 
 
+def test_diagnose_copy_uses_plain_counts_and_names_the_recent_sample():
+    one = diagnose([digest()])
+    assert one[0]["evidence"] == "rated 2.0/5 in your latest session"
+    volume = next(spot for spot in one if spot["key"] == "practice_volume")
+    assert volume["evidence"] == "only 1 session saved to learn from"
+
+    twelve = diagnose([digest(evidence_strength=2) for _ in range(12)])
+    assert twelve[0]["evidence"] == "rated 2.0/5 on average across your last 12 sessions"
+    assert all("session(s)" not in spot["evidence"] for spot in [*one, *twelve])
+
+
 def test_a_strong_archive_still_gets_a_harder_next_step():
     digests = [
         digest(

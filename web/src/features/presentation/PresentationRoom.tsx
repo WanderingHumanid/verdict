@@ -227,6 +227,8 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
     }
   }
 
+  const contentReviewable = result?.report.content_reviewable !== false;
+
   return (
     <section className={`present-room ${compact ? "present-compact" : ""}`} role="region" aria-label={recordOnly ? "Closing take recorder" : "Delivery review"}>
       <div className="present-controls">
@@ -281,27 +283,34 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
         </div>
         <p className="present-metric-note">* Filler counts under-report: the local transcriber removes many “um” and “uh” sounds before the review sees the text. Pace and pauses are measured directly.</p>
         {result.transcript && <p className="present-transcript">{result.transcript}</p>}
-        {result.signals.events.length === 0 && (
-          <p className="present-empty" role="status">Steady take — no flagged patches. Try a faster or longer passage to surface more coaching.</p>
+        {!contentReviewable && result.report.content_note && (
+          <p className="present-content-note" role="status">{result.report.content_note}</p>
         )}
-        <div className="present-events">
-          {result.signals.events.map((e, i) => (
-            <button key={`${e.start}-${i}`} className={`present-event kind-${e.kind}`} onClick={() => seek(e.start)} aria-label={`Replay ${formatStamp(e.start)} to ${formatStamp(e.end)}, ${e.label}`}>
-              <span>{formatStamp(e.start)}–{formatStamp(e.end)} · {e.label.toUpperCase()}</span>
-              <p>{e.detail}</p>
-            </button>
-          ))}
-        </div>
-        <div className="present-drills">
-          {result.report.drills.map((d, i) => (
-            <article key={i}>
-              <button onClick={() => seek(d.start)} aria-label={`Replay drill ${i + 1} at ${formatStamp(d.start)}`}>{formatStamp(d.start)}–{formatStamp(d.end)} · {(PATTERN_LABELS[d.pattern] ?? d.pattern).toUpperCase()} — replay</button>
-              <p>{d.what_happened}</p>
-              <small>TRY THIS: {d.try_this}</small>
-              <p className="present-example">SAY: {d.example}</p>
-            </article>
-          ))}
-        </div>
+        {contentReviewable && (
+          <>
+            {result.signals.events.length === 0 && (
+              <p className="present-empty" role="status">Steady take — no flagged patches. Try a faster or longer passage to surface more coaching.</p>
+            )}
+            <div className="present-events">
+              {result.signals.events.map((e, i) => (
+                <button key={`${e.start}-${i}`} className={`present-event kind-${e.kind}`} onClick={() => seek(e.start)} aria-label={`Replay ${formatStamp(e.start)} to ${formatStamp(e.end)}, ${e.label}`}>
+                  <span>{formatStamp(e.start)}–{formatStamp(e.end)} · {e.label.toUpperCase()}</span>
+                  <p>{e.detail}</p>
+                </button>
+              ))}
+            </div>
+            <div className="present-drills">
+              {result.report.drills.map((d, i) => (
+                <article key={i}>
+                  <button onClick={() => seek(d.start)} aria-label={`Replay drill ${i + 1} at ${formatStamp(d.start)}`}>{formatStamp(d.start)}–{formatStamp(d.end)} · {(PATTERN_LABELS[d.pattern] ?? d.pattern).toUpperCase()} — replay</button>
+                  <p>{d.what_happened}</p>
+                  <small>TRY THIS: {d.try_this}</small>
+                  <p className="present-example">SAY: {d.example}</p>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
         <p className="analysis-limit">Coaching estimate from an AI model, based on this recording only. Delivery states are observable patterns, not diagnoses. {result.retained ? "Kept in your private archive." : "Audio discarded after review."}</p>
         <button className="button button-light" onClick={() => { pick(null); setRecSecs(0); }}><RotateCcw size={15} /> Try another take</button>
       </>}

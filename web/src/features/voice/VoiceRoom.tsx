@@ -9,10 +9,14 @@ import { personaFor } from "../debate-catalog";
 import type { ReplyLength } from "../../services/app-settings";
 import { OpponentEmblem } from "../../components/OpponentEmblem";
 import { useSpeechInput } from "./useSpeechInput";
+import { useBrowserSpeechInput } from "./useBrowserSpeechInput";
 import { useSpeechPlayer } from "./useSpeechPlayer";
 import { ClosingTakePanel } from "../closing/ClosingTake";
 import type { DeliveryTake } from "../../services/presentation-records";
 import "./voice.css";
+
+/** Test-only opt-in: browser STT sends text to the socket instead of audio. */
+const BROWSER_SPEECH_TEST = import.meta.env.VITE_BROWSER_SPEECH === "1";
 
 type Props = {
   topic: string;
@@ -240,7 +244,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
   const markSentenceStartedRef = useRef(markSentenceStarted);
   markSentenceStartedRef.current = markSentenceStarted;
 
-  const input = useSpeechInput({
+  const localInput = useSpeechInput({
     turnEndMs,
     onUtterance: ({ blob, mode }) => {
       setNotice("");
@@ -268,6 +272,36 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
     },
     onSpeechEnd: () => setStatus("thinking"),
   });
+  const browserInput = useBrowserSpeechInput({
+    onText: (text) => {
+      setNotice("");
+      recoveryNoticeRef.current = false;
+      setError("");
+      setHeard("");
+      setHeardNote("");
+      player.resetPlayed();
+      setStatus("thinking");
+      clientRef.current?.sendText(text);
+    },
+    onSpeechStart: () => {
+      finalizePending();
+      setHeard("");
+      setHeardNote("");
+      if (status === "speaking") {
+        player.stop();
+        clientRef.current?.interrupt(player.playedCaptions);
+        setCaption("");
+      }
+      setStatus("listening");
+      setNotice("");
+    },
+    onSpeechEnd: () => setStatus("thinking"),
+  });
+
+  // Test builds can use the browser recogniser. Both hooks stay mounted so the
+  // rules of hooks hold; only the chosen one receives the microphone buttons.
+  const browserSpeechActive = BROWSER_SPEECH_TEST && browserInput.supported;
+  const input = browserSpeechActive ? browserInput : localInput;
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -667,6 +701,8 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
 
   const handsFreeActive = input.handsFree;
   const canToggleHandsFree = canListen || handsFreeActive;
+  /** The tap-to-talk microphone is open; hands-free has its own meter. */
+  const recording = input.listening && !input.handsFree;
   const fallbackCaption = status === "thinking"
     ? "Composing a reply…"
     : status === "connecting"
@@ -679,27 +715,27 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
     : input.handsFree
       ? input.listening ? "Listening…" : "Hands-free on"
       : input.listening
-        ? "Release to send"
+        ? "Tap again to send"
         : status === "connecting"
           ? "Connecting…"
           : status === "thinking"
             ? "Opponent is thinking"
             : status === "closed"
               ? "Room unavailable"
-              : "Hold to speak";
+              : "Tap to speak";
   const pushToTalkAccessibleLabel = input.startingHandsFree
     ? "Hands-free microphone is starting"
     : input.handsFree
       ? input.listening ? "Hands-free microphone is listening" : "Hands-free mode is on; speak when ready"
       : input.listening
-        ? "Release to send your spoken turn"
+        ? "Tap again to send your spoken turn"
         : status === "connecting"
           ? "Voice debate is connecting"
           : status === "thinking"
             ? "Wait for your opponent to finish thinking"
             : status === "closed"
               ? "Voice debate is unavailable; reconnect above"
-              : "Hold to speak your turn";
+              : "Tap to speak your turn";
 
   return createPortal(
     <dialog
@@ -802,6 +838,11 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           </div>
         )}
         {input.error && <span className="visually-hidden" role="alert">{input.error}</span>}
+        {browserSpeechActive && (
+          <p className="voice-hint" role="note">
+            Browser speech is on for testing. Your audio goes to your browser's speech provider, not to this app's server.
+          </p>
+        )}
 
         <main className="voice-layout">
           {timeCue && (
@@ -851,7 +892,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
                   ) : (
                     <>
                       <p>{position === "against" ? "Your opponent is opening from the For side." : "Make your opening point from the For side."}</p>
-                      <span>{position === "against" ? "Your microphone will be ready when the opening statement ends." : "Hold the microphone, or enable hands-free."}</span>
+                      <span>{position === "against" ? "Your microphone will be ready when the opening statement ends." : "Tap the microphone to speak, or enable hands-free."}</span>
                     </>
                   )}
                 </div>
@@ -950,7 +991,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
                         className="voice-heard-action"
                         onClick={() => {
                           player.unlock();
-                          void input.startPushToTalk();
+                          input.togglePushToTalk();
                         }}
                       >
                         Try mic again
@@ -996,29 +1037,16 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
               ) : (
                 <button
                   type="button"
-                  className={`voice-primary voice-hold${input.listening ? " holding" : ""}`}
+                  className={`voice-primary voice-hold${recording ? " recording" : ""}`}
                   disabled={!canPushToTalk}
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
+                  aria-pressed={recording}
+                  onClick={() => {
                     player.unlock();
-                    void input.startPushToTalk();
-                  }}
-                  onPointerUp={() => input.stopPushToTalk()}
-                  onPointerCancel={() => input.stopPushToTalk()}
-                  onPointerLeave={() => input.listening && input.stopPushToTalk()}
-                  onKeyDown={(event) => {
-                    if ((event.key === " " || event.key === "Enter") && !event.repeat) {
-                      event.preventDefault();
-                      player.unlock();
-                      void input.startPushToTalk();
-                    }
-                  }}
-                  onKeyUp={(event) => {
-                    if (event.key === " " || event.key === "Enter") input.stopPushToTalk();
+                    input.togglePushToTalk();
                   }}
                   aria-label={pushToTalkAccessibleLabel}
                 >
-                  {input.listening && !input.handsFree ? <Square size={16} /> : <Mic size={17} />}
+                  {recording ? <Square size={16} /> : <Mic size={17} />}
                   {pushToTalkLabel}
                 </button>
               )}

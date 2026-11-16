@@ -5,10 +5,14 @@ from collections import Counter
 from langgraph.graph import END, StateGraph
 
 from ..schemas import JudgeDimension, JudgeVerdict
+from .stance import read_side
 from .state import JudgeState
 
 logger = logging.getLogger(__name__)
 WEIGHTS = {"argument": 30, "evidence": 20, "logical": 20, "rebuttal": 15, "communication": 15}
+# A case that argues the other side is still a clear case, but it answers the
+# wrong question. Argument quality cannot read above developing on the task.
+SIDE_MISMATCH_CAP = 2.0
 STOPWORDS = frozenset(
     """
     about above after again against all also am an and any are as at be because been before
@@ -194,6 +198,47 @@ def _rebuttal_reading(turns: list[dict], fallacies: list[dict]) -> dict | None:
     }
 
 
+def _learner_case(state: JudgeState) -> str:
+    """The learner's set-piece case: their opening turn and closing take."""
+    turns = state.get("turns") or []
+    opening = next(
+        (
+            str(turn.get("content") or "")
+            for turn in turns
+            if turn.get("speaker") == "learner"
+        ),
+        "",
+    )
+    closing = str((state.get("delivery") or {}).get("transcript") or "")
+    return "\n".join(part for part in (opening, closing) if part.strip())
+
+
+def _side_note(
+    reading: dict, position: str, base: float, parts: list[tuple[str, int, str]]
+) -> str:
+    selected = "For" if position == "for" else "Against"
+    argued = "for" if reading["direction"] == "affirm" else "against"
+    scores = ", ".join(f"{key} {score}/5" for key, score, _ in parts)
+    if base > SIDE_MISMATCH_CAP:
+        movement = f"capped at {SIDE_MISMATCH_CAP:g}/5, down from {base}/5"
+    else:
+        movement = f"kept at {base}/5, under a {SIDE_MISMATCH_CAP:g}/5 ceiling"
+    return (
+        f"Your case argues {argued} the motion, but you chose {selected}. "
+        f"Argument is {movement} ({scores}): a clear case for the other side "
+        "still answers the wrong question."
+    )
+
+
+def _side_citation(reading: dict, position: str) -> str:
+    argued = "for" if reading["direction"] == "affirm" else "against"
+    selected = "For" if position == "for" else "Against"
+    return (
+        f"{_clip(reading.get('quote', ''), 110)} \u2014 argues "
+        f"{argued} the motion; you chose {selected}"
+    )
+
+
 def argument_node(state: JudgeState) -> JudgeState:
     ratings = _ratings(state)
     parts: list[tuple[str, int, str]] = []
@@ -221,12 +266,20 @@ def argument_node(state: JudgeState) -> JudgeState:
             f"Strongest: {strongest[0]}. "
             f"Work on: {weakest[0]} — {weakest[2] or 'tighten the wording.'}"
         )
+    base = score
+    position = str(state.get("learner_position") or "")
+    reading = read_side(str(state.get("topic") or ""), position, _learner_case(state))
+    citations: list[str] = []
+    if reading["status"] == "opposed":
+        score = min(base, SIDE_MISMATCH_CAP)
+        note = _side_note(reading, position, base, parts)
+        citations = [_side_citation(reading, position)]
     return {"dimensions": [{
         "key": "argument",
         "weight_pct": WEIGHTS["argument"],
         "score": score,
         "note": note,
-        "citations": [],
+        "citations": citations,
     }]}
 
 
@@ -272,19 +325,37 @@ def rebuttal_comm_node(state: JudgeState) -> JudgeState:
             "citations": reading["citations"],
         })
     delivery = state.get("delivery") or {}
-    comm = ((delivery.get("report") or {}).get("communication_score"))
+    delivery_report = delivery.get("report") or {}
+    comm = delivery_report.get("communication_score")
     if isinstance(comm, (int, float)):
+        reviewable = delivery_report.get("content_reviewable") is True
+        content_note = delivery_report.get("content_note")
+        note = (
+            content_note
+            if not reviewable and content_note
+            else (
+                "Delivery estimate from your closing take: its pace, filler, and pause signals."
+                if reviewable
+                else (
+                    "Delivery was not scored on pace because the take had no "
+                    "reviewable content verdict."
+                )
+            )
+        )
+        if reviewable:
+            citations = [
+                f"{d.get('pattern', '?')} at {d.get('start', 0):.0f}s: "
+                f"{d.get('what_happened', '')}"
+                for d in delivery_report.get("drills", [])[:2]
+            ]
+        else:
+            citations = [f"Content: {content_note}"] if content_note else []
         dims.append({
             "key": "communication",
             "weight_pct": WEIGHTS["communication"],
-            "score": float(comm),
-            "note": (
-                "Delivery estimate from your closing take: its pace, filler, and pause signals."
-            ),
-            "citations": [
-                f"{d.get('pattern', '?')} at {d.get('start', 0):.0f}s: {d.get('what_happened', '')}"
-                for d in (delivery.get("report") or {}).get("drills", [])[:2]
-            ],
+            "score": float(comm) if reviewable else 1.0,
+            "note": note,
+            "citations": citations,
         })
     return {"dimensions": dims}
 
@@ -364,9 +435,18 @@ async def judge_with_graph(
     report: dict,
     delivery: dict | None = None,
     turns: list[dict] | None = None,
+    *,
+    topic: str = "",
+    learner_position: str = "",
 ) -> tuple[dict | None, list[str]]:
     out = await judge_graph.ainvoke(
-        {"report": report, "delivery": delivery or {}, "turns": turns or []}
+        {
+            "report": report,
+            "delivery": delivery or {},
+            "turns": turns or [],
+            "topic": topic,
+            "learner_position": learner_position,
+        }
     )
     verdict = out.get("verdict")
     if verdict:

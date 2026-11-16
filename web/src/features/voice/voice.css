@@ -431,10 +431,23 @@
 .voice-primary:active:not(:disabled) { transform: translateY(0); }
 .voice-primary:disabled { opacity: .45; cursor: not-allowed; }
 .voice-hold, .voice-interrupt { width: 100%; min-height: 58px; }
+/* The microphone is toggled by tapping, so a tap must not wait for the
+   double-tap zoom heuristic. */
+.voice-hold { touch-action: manipulation; }
 .voice-hold:disabled { opacity: 1; border-color: #505159; color: #c8c0b2; background: #252730; cursor: wait; }
 .voice-room.is-closed .voice-hold:disabled { cursor: not-allowed; }
-.voice-hold.holding { color: var(--paper-light); border-color: var(--cue-deep); background: var(--cue-deep); }
-.voice-hold.holding:hover:not(:disabled) { border-color: #a9362c; background: #a9362c; }
+/* The microphone stays open until the next tap, so it has to look live. */
+@keyframes voice-recording-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(184, 54, 42, .5); }
+  50% { box-shadow: 0 0 0 7px rgba(184, 54, 42, 0); }
+}
+.voice-hold.recording {
+  color: var(--paper-light);
+  border-color: var(--cue-deep);
+  background: var(--cue-deep);
+  animation: voice-recording-pulse 1.9s ease-out infinite;
+}
+.voice-hold.recording:hover:not(:disabled) { border-color: #a9362c; background: #a9362c; }
 .voice-interrupt { color: var(--paper-light); border-color: #a43a30; background: #a43a30; }
 .voice-interrupt:hover:not(:disabled) { border-color: #bd493c; background: #bd493c; }
 
@@ -647,6 +660,7 @@
 @media (prefers-reduced-motion: reduce) {
   .voice-status-mark i,
   .voice-progress-dot { animation: none !important; }
+  .voice-hold.recording { animation: none; }
   .voice-primary,
   .voice-ghost,
   .voice-close,

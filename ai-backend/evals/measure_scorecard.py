@@ -183,7 +183,11 @@ async def timed_analysis(
 async def timed_judge(report: dict, request: AnalysisRequest) -> tuple[float, list[str]]:
     started = time.perf_counter()
     _, gaps = await judge_with_graph(
-        report, {}, [{"speaker": t.speaker, "content": t.content} for t in request.turns]
+        report,
+        {},
+        [{"speaker": t.speaker, "content": t.content} for t in request.turns],
+        topic=request.topic,
+        learner_position=request.learner_position,
     )
     return (time.perf_counter() - started) * 1000, gaps
 

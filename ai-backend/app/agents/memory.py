@@ -190,12 +190,16 @@ def _habit_signals(digests: list) -> list[tuple[float, dict]]:
     return sorted(signals, key=lambda item: (-item[0], item[1]["key"]))
 
 
+def _session_count(total: int) -> str:
+    return f"{total} session" if total == 1 else f"{total} sessions"
+
+
 def _volume_spot(total: int, *, strong: bool) -> dict:
     if strong:
-        evidence = f"{total} sessions with no criterion below {WEAK_CRITERION_MAX}/5"
+        evidence = f"{_session_count(total)} with no criterion below {WEAK_CRITERION_MAX}/5"
         first_step = "Raise the difficulty one notch and rehearse against cross-examination."
     else:
-        evidence = f"only {total} saved session(s) to learn from"
+        evidence = f"only {_session_count(total)} saved to learn from"
         first_step = "Run three 5-minute rehearsals this week before changing anything else."
     return {
         "key": "practice_volume",
@@ -213,7 +217,11 @@ def diagnose(digests: list) -> list[dict]:
         {
             "key": key,
             "label": CRITERION_LABELS[key],
-            "evidence": f"rated {average:.1f}/5 on average across {total} session(s)",
+            "evidence": (
+                f"rated {average:.1f}/5 in your latest session"
+                if total == 1
+                else f"rated {average:.1f}/5 on average across your last {total} sessions"
+            ),
             "first_step": FIRST_STEPS[key],
         }
         for key, average in sorted(averages.items(), key=lambda item: (item[1], item[0]))

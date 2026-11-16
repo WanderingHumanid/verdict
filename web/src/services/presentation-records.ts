@@ -136,6 +136,7 @@ export type DeliveryReview = {
 export function reviewDeliveryTake(input: {
   file: File;
   topic?: string;
+  context?: string;
   sessionId?: string | null;
   accessToken?: string;
   model?: LocalModel;
@@ -158,6 +159,7 @@ export function reviewDeliveryTake(input: {
   const result = transcriptRequest.then(async (take) => {
     const report = await coachPresentation({
       topic: input.topic,
+      context: input.context,
       segments: take.segments,
       signals: take.signals,
       accessToken: input.accessToken,

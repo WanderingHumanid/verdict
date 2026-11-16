@@ -44,6 +44,7 @@ async def coach_node(state: DeliveryState) -> DeliveryState:
     segments = [PresentationSegment.model_validate(s) for s in state.get("segments", [])]
     request = PresentationRequest(
         topic=state.get("topic"),
+        context=state.get("context"),
         segments=segments,
         signals=DeliverySignals.model_validate(state.get("signals", {})),
     )
@@ -91,11 +92,19 @@ async def transcribe_delivery(
 
 
 async def coach_transcript(
-    topic: str | None, segments: list[dict], signals: dict
+    topic: str | None,
+    segments: list[dict],
+    signals: dict,
+    context: str | None = None,
 ) -> tuple[dict | None, list[str], str]:
     """Coach an already-transcribed take, so transcription is not repeated."""
     state = await coach_node(
-        {"topic": topic, "segments": segments, "signals": signals}
+        {
+            "topic": topic,
+            "context": context,
+            "segments": segments,
+            "signals": signals,
+        }
     )
     report = state.get("report")
     if not isinstance(report, dict):
@@ -121,10 +130,20 @@ delivery_graph = build_delivery_graph()
 
 
 async def review_delivery_with_graph(
-    audio: bytes, filename: str, content_type: str, topic: str | None
+    audio: bytes,
+    filename: str,
+    content_type: str,
+    topic: str | None,
+    context: str | None = None,
 ) -> tuple[dict | None, list[str], str]:
     out = await delivery_graph.ainvoke(
-        {"audio": audio, "filename": filename, "content_type": content_type, "topic": topic}
+        {
+            "audio": audio,
+            "filename": filename,
+            "content_type": content_type,
+            "topic": topic,
+            "context": context,
+        }
     )
     gaps: list[str] = list(out.get("gaps", []))
     kind = str(out.get("error_kind", ""))

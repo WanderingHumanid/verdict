@@ -352,6 +352,8 @@ export async function requestJudge(
   report: AnalysisReport,
   delivery: object | null,
   turns: DebateMessage[],
+  topic: string,
+  learnerPosition: "for" | "against",
   accessToken?: string,
   model?: LocalModel,
 ) {
@@ -361,8 +363,11 @@ export async function requestJudge(
     method: "POST",
     headers,
     credentials: "omit",
-    // Rebuttal is scored from the learner's replies, so the judge needs the turns.
+    // Rebuttal is scored from the replies, and argument from the motion and the
+    // side the learner picked, so the judge needs both.
     body: JSON.stringify({
+      topic,
+      learner_position: learnerPosition,
       report,
       delivery,
       model,
