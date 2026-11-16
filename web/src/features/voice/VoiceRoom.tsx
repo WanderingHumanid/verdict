@@ -281,6 +281,10 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
       setHeardNote("");
       player.resetPlayed();
       setStatus("thinking");
+      // The text-turn path has no server transcript event, so show and record
+      // the learner's words here, exactly like the audio path does.
+      setHeard(text);
+      appendLine("learner", text);
       clientRef.current?.sendText(text);
     },
     onSpeechStart: () => {
