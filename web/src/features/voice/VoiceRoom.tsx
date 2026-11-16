@@ -5,6 +5,7 @@ import { VoiceClient, type DeliverySignals, type VoiceDiagnostics, type VoiceEve
 import { DEFAULT_LOCAL_MODEL, type LocalModel } from "../../services/app-settings";
 import type { DebateOptions, PracticePreferences } from "../../services/debate-api";
 import { MarkdownText } from "../../components/Markdown";
+import { byokPayload } from "../../services/byok";
 import { personaFor } from "../debate-catalog";
 import type { ReplyLength } from "../../services/app-settings";
 import { OpponentEmblem } from "../../components/OpponentEmblem";
@@ -565,6 +566,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           adaptive_tactics: config.adaptiveTactics ?? true,
           reply_length: config.replyLength ?? "standard",
           model: config.model,
+          byok: byokPayload(),
           reset: true,
           history: config.history.slice(-200),
         });

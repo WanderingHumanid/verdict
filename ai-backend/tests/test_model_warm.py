@@ -29,12 +29,12 @@ def _warm(monkeypatch, model, *, available=True, loaded=False, warmup_enabled=Tr
 
 
 def test_the_selected_model_is_warmed_once(monkeypatch):
-    result, calls = _warm(monkeypatch, "gemma4:e4b")
+    result, calls = _warm(monkeypatch, "qwen3.5:4b")
 
     assert result["status"] == "ready"
-    assert result["model"] == "gemma4:e4b"
+    assert result["model"] == "qwen3.5:4b"
     assert result["model_loaded"] is True
-    assert calls == ["gemma4:e4b"]
+    assert calls == ["qwen3.5:4b"]
 
 
 def test_an_already_loaded_model_does_not_generate_again(monkeypatch):
@@ -52,7 +52,7 @@ def test_warmup_is_a_no_op_when_disabled(monkeypatch):
 
 
 def test_an_unavailable_model_reports_why_it_cannot_warm(monkeypatch):
-    result, calls = _warm(monkeypatch, "gemma4:e4b", available=False)
+    result, calls = _warm(monkeypatch, "qwen3.5:4b", available=False)
 
     assert result["status"] == "model_unavailable"
     assert result["model_available"] is False

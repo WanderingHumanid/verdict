@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from ..auth import require_token
+from ..byok import BYOKError, byok_from_payload
 from ..delivery import analyze_delivery
 from ..providers import use_model
 from ..rate_limit import model_limiter, request_limiter
@@ -81,6 +82,8 @@ class VoiceConnection:
         self._utterance_meta: dict[str, Any] = {}
         self._pending: dict[str, Any] | None = None
         self._warmed = False
+        # A learner may bring their own key; it lives only on this socket.
+        self.byok = None
 
     @property
     def busy(self) -> bool:
@@ -137,6 +140,20 @@ class VoiceConnection:
             # room. It must not survive the new start event.
             self._pending = None
             self._utterance_meta = {}
+            self.byok = None
+            try:
+                self.byok = byok_from_payload(payload)
+            except BYOKError as error:
+                logger.info("Ignoring BYOK settings on the voice socket: %s", error)
+                await self.send(
+                    {
+                        "type": "notice",
+                        "message": (
+                            "Your API key settings could not be used, so this round uses "
+                            "the deployment's model. Open Settings to fix them."
+                        ),
+                    }
+                )
             self.session.configure(payload)
             await self.send(
                 {
@@ -386,7 +403,7 @@ class VoiceConnection:
         control = TurnControl()
         self._control = control
         try:
-            with use_model(self.session.model):
+            with use_model(self.session.model, self.byok):
                 await run_turn(
                     self.session,
                     latest,

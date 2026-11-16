@@ -32,7 +32,7 @@ Visitors can explore the public overview. A Supabase account is required to ente
 
 **Tune the opponent.** Settings carries the reply length and the adaptive-tactics switch, and both apply to a spoken round exactly as they do to a typed one: the voice room states the settings it is running with. Skipping the closing take is remembered for the session, so the second round skips in one click.
 
-**Choose the local model.** Settings has a **Local model** section that switches every model-backed feature — debate turns, follow-ups, argument reviews, the weighted judge, practice plans, delivery coaching, and voice — between `qwen3.5:4b` and `gemma4:e4b`. The app warms the selected model when it opens and right after a switch, so the first turn is not cold. The choice is scoped to each request on the API, so it applies on the next turn without restarting Ollama, and different signed-in learners can use different models at the same time.
+**Choose where the model runs.** On a localhost build, Settings has a **Local model** section that switches every model-backed feature — debate turns, follow-ups, argument reviews, the weighted judge, practice plans, delivery coaching, and voice — to `qwen3.5:4b`. The app warms the selected model when it opens and right after a switch, so the first turn is not cold, and different signed-in learners can use different models at the same time. On a deployed build that section is hidden, because the browser cannot reach this machine's Ollama; the **Your own API key** section takes its place instead. Paste your Groq or OpenAI key (or any OpenAI-compatible endpoint, with its base URL and model id), and every model call — turns, reviews, delivery coaching, voice, plans — goes through your endpoint. The key lives in this browser's local storage only; the API validates and uses it per request, never stores it, and never logs it. The settings screen also has a test button that makes one cheap call to check the key before you rely on it.
 
 ![The learner space analysis view with seeded sample sessions, the argument profile, and the curated practice plan](docs/screenshots/account.png)
 
@@ -78,7 +78,7 @@ The language model only ever receives text through the API. The browser never ta
 | --- | --- | --- |
 | Web app | React 19, TypeScript, Vite | Landing, setup, live arena, verdict, delivery room, learner space |
 | API | Python 3.12/3.13, FastAPI, Pydantic, LangGraph | All model calls, orchestration, and validation live here |
-| Inference | Ollama (`qwen3.5:4b` or `gemma4:e4b`, switchable in Settings), or any OpenAI-compatible API | One transport in `app/providers.py`; `LLM_PROVIDER` chooses, and a key alone switches to hosted. `OLLAMA_MODEL` is the fallback when a request does not choose a model |
+| Inference | Ollama (`qwen3.5:4b`, switchable on localhost), or any OpenAI-compatible API | One transport in `app/providers.py`; `LLM_PROVIDER` chooses, and a key alone switches to hosted. `OLLAMA_MODEL` is the fallback when a request does not choose a model. Learners can also bring their own key (Settings → Your own API key); it is scoped to their requests only |
 | Debate move selection | Deterministic argument-shape policy, plus Laya as an opt-in local PyTorch checkpoint | Clear turns are routed by policy; Laya chooses an ambiguous five-way vulnerability when enabled. The configured model still writes the reply |
 | Speech | `faster-whisper`, Kokoro | Local transcription for delivery review (`distil-large-v3.5`) and voice debate (`base.en`); optional local speech synthesis |
 | Accounts and storage | Supabase (free tier) | Auth, Postgres with row level security, private audio bucket |
@@ -187,14 +187,13 @@ The original brief listed fourteen modules. This table says what exists for each
 
 You need Node.js 20.19+ or 22.12+ (Vite 7), Python 3.12 or 3.13, `uv`, and a model: either Ollama locally or an OpenAI-compatible endpoint with a key (step 4).
 
-**1. Start Ollama and pull both supported models**
+**1. Start Ollama and pull the supported model**
 
 ```bash
 ollama pull qwen3.5:4b
-ollama pull gemma4:e4b
 ```
 
-Settings can switch between them for the next turn. The app asks the API to warm the selected model at load and immediately after a switch, so the first demo turn does not pay the cold-load cost; the request is best-effort and never blocks the room. If you only want one, pull that one; `/api/health?model=...` and the setup screen will say when the selected model is missing.
+Settings can switch to it for the next turn. The app asks the API to warm the selected model at load and immediately after a switch, so the first demo turn does not pay the cold-load cost; the request is best-effort and never blocks the room. If you only want one, pull that one; `/api/health?model=...` and the setup screen will say when the selected model is missing.
 
 If Ollama does not start on its own, run `ollama serve` in a terminal and leave it open. Confirm it with `curl http://127.0.0.1:11434/api/tags`.
 
@@ -301,7 +300,7 @@ Running it needs more than `uv sync`:
 1. `uv sync --group tts` — Kokoro, onnxruntime and soundfile.
 2. The two Kokoro files in `ai-backend/models/kokoro/` (`kokoro-v1.0.onnx`, `voices-v1.0.bin`); links are in [docs/VOICE.md](docs/VOICE.md).
 3. `espeak-ng` on the system (Kokoro's phonemiser, GPL-3.0).
-4. `ollama serve` with `qwen3.5:4b` and `gemma4:e4b` pulled, and the API on port 8000, because `vite.config.ts` proxies `/ws` there.
+4. `ollama serve` with `qwen3.5:4b` pulled, and the API on port 8000, because `vite.config.ts` proxies `/ws` there.
 5. A signed-in account: the browser app requires one for practice, and the voice socket authenticates with its session token. Without a valid token the socket closes with 4401.
 
 The API also checks the page's origin against `WEB_ORIGIN` (default `http://127.0.0.1:5173,http://localhost:5173`) and closes with 4403 otherwise. If the Voice button opens a room that immediately reports a failure, that close code now says which of the three it was; a blank page would mean the room itself crashed, which the arena now contains instead of taking the whole app down.
@@ -344,7 +343,8 @@ Set these in `ai-backend/.env` (see `.env.example`) unless noted.
 | `OPENAI_JSON_MODE` | `json_schema` | Set `json_object` when the endpoint does not support JSON schemas |
 | `OPENAI_API_KEY` | empty | Server-side key for the hosted endpoint; never a `VITE_` variable |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local model endpoint the API calls |
-| `OLLAMA_MODEL` | `qwen3.5:4b` | Fallback local model when a request does not choose one in Settings; the supported choices are `qwen3.5:4b` and `gemma4:e4b` |
+| `OLLAMA_MODEL` | `qwen3.5:4b` | Fallback local model when a request does not choose one in Settings; the supported choice is `qwen3.5:4b` |
+| `BYOK_ALLOWED_HOSTS` | built-in list (Groq, OpenAI, OpenRouter, Mistral, DeepSeek, Together, xAI, Cloudflare) | Comma-separated extra host names allowed for learner-supplied keys; https only, loopback http always allowed |
 | `WEB_ORIGIN` | `http://127.0.0.1:5173` | Exact allowed browser origins, comma separated; wildcards are rejected |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,0.0.0.0` | Hosts the API will answer for |
 | `DEPLOYMENT_ENV` | `local` | `public` refuses to start unless auth is required, every origin is `https`, and hosts are not loopback |
@@ -385,6 +385,7 @@ In `web/.env`: `VITE_API_BASE_URL` (blank uses the dev proxy or a same-origin `/
 | `POST /api/coach/plan` | Practice plan from your own record, grounded in diagnosed weak spots |
 | `POST /api/presentation/transcribe` | Speech recognition and delivery signals without a model call, so closing words can join the argument review early |
 | `POST /api/presentation/coach` | Delivery drills for an already-transcribed take, without uploading the audio again |
+| `POST /api/byok/test` | Validates a learner's own endpoint with one cheap call and reports reachability; nothing about the key is stored |
 
 Every endpoint except health requires a signed-in token, and model-backed requests are capped per learner. Both limits are process-local.
 

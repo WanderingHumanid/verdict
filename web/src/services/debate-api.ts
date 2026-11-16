@@ -1,4 +1,5 @@
 import { apiUrl } from "../config";
+import { withByok } from "./byok";
 import { createMarkerScrubber, stripControlMarkers } from "../utils/text";
 import type { LocalModel } from "./app-settings";
 import type { SessionDigest } from "./plan-api";
@@ -83,7 +84,7 @@ export async function requestChallenge(
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const response = await fetch(apiUrl("/api/debate/challenge"), {
     method: "POST",
-    headers,
+    headers: withByok(headers),
     credentials: "omit",
     body: JSON.stringify({
       topic: options.topic,
@@ -174,7 +175,7 @@ export async function warmModel(model: LocalModel, accessToken?: string): Promis
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const response = await fetch(apiUrl(`/api/model/warm?model=${encodeURIComponent(model)}`), {
       method: "POST",
-      headers,
+      headers: withByok(headers),
       credentials: "omit",
     });
     if (!response.ok) return { status: "unknown" };
@@ -232,7 +233,7 @@ function analysisBody(
 function analysisHeaders(accessToken?: string) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  return headers;
+  return withByok(headers);
 }
 
 export async function analyzeDebate(
@@ -361,7 +362,7 @@ export async function requestJudge(
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const response = await fetch(apiUrl("/api/debate/judge"), {
     method: "POST",
-    headers,
+    headers: withByok(headers),
     credentials: "omit",
     // Rebuttal is scored from the replies, and argument from the motion and the
     // side the learner picked, so the judge needs both.
@@ -398,7 +399,7 @@ export async function streamOpponentReply(
 
   const response = await fetch(apiUrl("/api/debate/stream"), {
     method: "POST",
-    headers,
+    headers: withByok(headers),
     credentials: "omit",
     body: JSON.stringify({
       ...options,

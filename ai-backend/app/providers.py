@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from . import byok as _byok
+from .byok import BYOKConfig
 from .local_models import DEFAULT_LOCAL_MODEL, LOCAL_MODELS
 from .ollama_client import OLLAMA_BASE_URL
 from .ollama_client import stream_chat as ollama_stream
@@ -38,16 +40,25 @@ def local_model() -> str:
 
 
 @contextmanager
-def use_model(model: str | None) -> Iterator[None]:
-    """Apply one learner's model choice to every provider call in this scope."""
+def use_model(model: str | None, byok: BYOKConfig | None = None) -> Iterator[None]:
+    """Apply one learner's request to every provider call in this scope.
+
+    The local model choice is scoped as before; the BYOK configuration travels
+    with the request (middleware scope when absent, an explicit argument for
+    the voice socket) and is all the provider transport is allowed to use.
+    """
+    config = byok if byok is not None else _byok.request_byok()
     token = _requested_model.set(model if model in LOCAL_MODELS else None)
-    try:
-        yield
-    finally:
-        _requested_model.reset(token)
+    with _byok.byok_scope(config):
+        try:
+            yield
+        finally:
+            _requested_model.reset(token)
 
 
 def provider() -> str:
+    if _byok.active() is not None:
+        return "byok"
     configured = os.getenv("LLM_PROVIDER", "auto").strip().lower()
     if configured in ("openai", "ollama"):
         return configured
@@ -55,10 +66,16 @@ def provider() -> str:
 
 
 def _api_key() -> str:
+    config = _byok.active()
+    if config is not None:
+        return config.api_key
     return os.getenv("OPENAI_API_KEY", "").strip()
 
 
 def _hosted_base_url() -> str:
+    config = _byok.active()
+    if config is not None:
+        return config.base_url
     configured = os.getenv("OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL).strip()
     return (configured or DEFAULT_OPENAI_BASE_URL).rstrip("/")
 
@@ -84,16 +101,26 @@ def _reasoning_effort() -> str | None:
 
 
 def model_name() -> str:
+    config = _byok.active()
+    if config is not None:
+        return config.model
     if provider() == "openai":
         return os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
     return local_model()
 
 
 def provider_label() -> str:
+    if _byok.active() is not None:
+        return "Your API key"
     return "OpenAI-compatible endpoint" if provider() == "openai" else "Ollama"
 
 
 def unavailable_hint() -> str:
+    if _byok.active() is not None:
+        return (
+            "The API key or model in your settings did not answer. Open Settings, "
+            "test the connection there, then try again."
+        )
     if provider() == "openai":
         return (
             "The hosted model is unavailable. Check OPENAI_API_KEY, OPENAI_BASE_URL, "
@@ -319,6 +346,12 @@ async def stream(
 
 
 async def is_available() -> bool:
+    config = _byok.active()
+    if config is not None:
+        # Trusting the key rather than probing /models: polling it would charge
+        # the learner a request per health check, and many endpoints do not
+        # implement it. Errors surface on the first turn with a clear hint.
+        return True
     if provider() == "openai":
         if not _api_key():
             return False
@@ -340,7 +373,7 @@ async def is_available() -> bool:
 
 async def is_loaded() -> bool:
     """Hosted models need no warm-up; Ollama reports whether the model is resident."""
-    if provider() == "openai":
+    if _byok.active() is not None or provider() == "openai":
         return await is_available()
     try:
         async with _client(httpx.Timeout(1.5)) as client:
@@ -354,7 +387,7 @@ async def is_loaded() -> bool:
 
 async def warm() -> None:
     """Load a local model ahead of the first turn; a no-op for hosted endpoints."""
-    if provider() == "openai":
+    if _byok.active() is not None or provider() == "openai":
         return
     try:
         async for _ in stream(

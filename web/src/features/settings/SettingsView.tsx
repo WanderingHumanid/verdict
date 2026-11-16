@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Cpu, Download, LoaderCircle, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
-import { cacheApplicationSettings, LOCAL_MODEL_OPTIONS, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
+import { cacheApplicationSettings, isLocalSetup, LOCAL_MODEL_OPTIONS, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
+import { BYOK_PRESETS, clearByok, loadByok, saveByok, testByok, type ByokConfig, type ByokProvider } from "../../services/byok";
 import { emptyProfile, loadProfile, saveProfile, saveProfileAppSettings, type LearnerProfile } from "../../services/profiles";
 import {
   FOCUS_OPTIONS,
@@ -53,7 +54,7 @@ function profileLoadFailureMessage(error: unknown) {
 }
 
 export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProps) {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const userId = user?.id;
   const [profile, setProfile] = useState<LearnerProfile>(emptyProfile);
   const [prefs, setPrefs] = useState<LearnerPrefs>(emptyPrefs);
@@ -69,6 +70,9 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
   const [dangerConfirm, setDangerConfirm] = useState<"practice" | "account" | null>(null);
   const [notice, setNotice] = useState("");
   const [dataNotice, setDataNotice] = useState("");
+  const localSetup = isLocalSetup();
+  const [byok, setByok] = useState<ByokConfig>(() => loadByok());
+  const [byokTest, setByokTest] = useState<{ state: "idle" | "testing" | "ok" | "error"; message: string }>({ state: "idle", message: "" });
 
   const recommendation = useMemo(
     () => buildRecommendation(profile.experience, prefs),
@@ -131,6 +135,40 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
   function updateSettings(patch: Partial<ApplicationSettings>) {
     onChange({ ...settings, ...patch });
     setNotice("");
+  }
+
+  function updateByok(patch: Partial<ByokConfig>) {
+    setByok((current) => {
+      const next = { ...current, ...patch };
+      saveByok(next);
+      return next;
+    });
+    setByokTest({ state: "idle", message: "" });
+  }
+
+  function choosePreset(provider: ByokProvider) {
+    if (provider === "custom") {
+      updateByok({ provider: "custom" });
+      return;
+    }
+    const preset = BYOK_PRESETS[provider];
+    updateByok({ provider, baseUrl: preset.baseUrl, model: preset.model });
+  }
+
+  async function runByokTest() {
+    setByokTest({ state: "testing", message: "Checking your key against the provider…" });
+    const result = await testByok(session?.access_token, {
+      baseUrl: byok.baseUrl,
+      model: byok.model,
+      apiKey: byok.apiKey,
+    });
+    setByokTest({ state: result.ok ? "ok" : "error", message: result.message });
+  }
+
+  function forgetByok() {
+    clearByok();
+    setByok(loadByok());
+    setByokTest({ state: "idle", message: "Key forgotten on this device." });
   }
 
   function updateProfile(patch: Partial<LearnerProfile>) {
@@ -296,7 +334,8 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
           <a href="#settings-profile">Profile</a>
           <a href="#settings-practice">Your practice</a>
           <a href="#settings-coach">Debate coach</a>
-          <a href="#settings-model">Local model</a>
+          {localSetup ? <a href="#settings-model">Local model</a> : null}
+          <a href="#settings-byok">Your API key</a>
           <a href="#settings-appearance">Appearance</a>
           <a href="#settings-security">Account security</a>
           <a href="#settings-data">Your data</a>
@@ -397,9 +436,10 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
             </div>
           </section>
 
+          {localSetup && (
           <section className="settings-section" id="settings-model" aria-labelledby="model-settings-title">
             <div className="settings-section-heading">
-              <div><h2 id="model-settings-title">Local model</h2><p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching. Both run on this machine.</p></div>
+              <div><h2 id="model-settings-title">Local model</h2><p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching. It runs on this machine.</p></div>
             </div>
             <div className="model-options" role="radiogroup" aria-label="Local model">
               {LOCAL_MODEL_OPTIONS.map((option) => {
@@ -424,7 +464,43 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
                 );
               })}
             </div>
-            <p className="settings-model-note">Switching applies to the next turn or review; no restart is needed. The selected model is warmed when the app opens and right after a switch, so the first turn is not cold. Voice, delivery, and plan requests use the same choice. Pull both models once so either is ready: <code>ollama pull qwen3.5:4b</code> and <code>ollama pull gemma4:e4b</code>.</p>
+            <p className="settings-model-note">Switching applies to the next turn or review; no restart is needed. The selected model is warmed when the app opens and right after a switch, so the first turn is not cold. Voice, delivery, and plan requests use the same choice. Pull it once so it is ready: <code>ollama pull qwen3.5:4b</code>. When you enable your own API key below, it is used instead of this local model.</p>
+          </section>
+          )}
+
+          <section className="settings-section" id="settings-byok" aria-labelledby="byok-settings-title">
+            <div className="settings-section-heading">
+              <div><h2 id="byok-settings-title">Your own API key</h2><p>Route model calls through your own OpenAI-compatible endpoint — debate turns, reviews, delivery coaching, voice and practice plans. The key stays in this browser; the API uses it per request and stores nothing.</p></div>
+            </div>
+            <div className="byok-presets" role="group" aria-label="Choose a provider">
+              {(["groq", "openai", "custom"] as ByokProvider[]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`byok-preset${byok.provider === preset ? " selected" : ""}`}
+                  aria-pressed={byok.provider === preset}
+                  onClick={() => choosePreset(preset)}
+                >
+                  <b>{preset === "groq" ? "Groq" : preset === "openai" ? "OpenAI" : "Custom"}</b>
+                  <small>{preset === "groq" ? BYOK_PRESETS.groq.hint : preset === "openai" ? BYOK_PRESETS.openai.hint : "any OpenAI-compatible /chat/completions endpoint"}</small>
+                </button>
+              ))}
+            </div>
+            <div className="byok-fields">
+              <label className="settings-field settings-field-wide"><span>API key</span><input type="password" autoComplete="off" spellCheck={false} placeholder="gsk_… or sk-…" value={byok.apiKey} onChange={(event) => updateByok({ apiKey: event.target.value })} /></label>
+              <label className="settings-field"><span>Base URL</span><input type="text" autoComplete="off" spellCheck={false} placeholder="https://api.groq.com/openai/v1" value={byok.baseUrl} onChange={(event) => updateByok({ baseUrl: event.target.value, provider: "custom" })} /></label>
+              <label className="settings-field"><span>Model</span><input type="text" autoComplete="off" spellCheck={false} placeholder="openai/gpt-oss-20b" value={byok.model} onChange={(event) => updateByok({ model: event.target.value, provider: "custom" })} /></label>
+            </div>
+            <div className="settings-row">
+              <div><h3>Use my key for model calls</h3><p>Turns, reviews, delivery coaching, voice and plans go through your endpoint instead of the deployment's.</p></div>
+              <label className="settings-switch"><span className="visually-hidden">Use my key for model calls</span><input type="checkbox" checked={byok.enabled} onChange={(event) => updateByok({ enabled: event.target.checked })} /><i aria-hidden="true" /></label>
+            </div>
+            <div className="byok-foot">
+              <button type="button" className="byok-test-button" disabled={byokTest.state === "testing"} onClick={() => void runByokTest()}>{byokTest.state === "testing" ? "Testing…" : "Test connection"}</button>
+              <button type="button" className="byok-forget-button" onClick={forgetByok}>Forget key</button>
+            </div>
+            {byokTest.message ? <p className={`byok-test${byokTest.state === "ok" ? " ok" : byokTest.state === "error" ? " error" : ""}`} role="status">{byokTest.message}</p> : null}
+            <p className="settings-model-note">The key is stored only in this browser's local storage and is sent with each AI request; the API validates it per request and never writes it to disk or logs. Clear it with <b>Forget key</b> or by clearing site data. The base URL must allow calls from the API's origin.</p>
           </section>
 
           <section className="settings-section" id="settings-appearance" aria-labelledby="appearance-title">

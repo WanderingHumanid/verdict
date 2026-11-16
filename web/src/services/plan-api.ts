@@ -1,4 +1,5 @@
 import { apiUrl } from "../config";
+import { withByok } from "./byok";
 import type { LocalModel } from "./app-settings";
 import type { AnalysisReport, PracticePreferences } from "./debate-api";
 
@@ -69,7 +70,7 @@ export async function requestPlan(
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const response = await fetch(apiUrl("/api/coach/plan"), {
     method: "POST",
-    headers,
+    headers: withByok(headers),
     credentials: "omit",
     body: JSON.stringify({
       goals: input.goals,

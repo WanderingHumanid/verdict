@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,9 +14,11 @@ from httpx import HTTPError
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 
+from . import byok as _byok
 from .agents.debate import check_reply, guard_diagnostics, respond_stream
 from .agents.guard import classify_turn, redirect_reply
 from .agents.laya_selector import is_available as laya_available
+from .agents.llm import chat
 from .auth import authenticate_request
 from .auth import configured as auth_configured
 from .local_models import LocalModel
@@ -37,6 +40,7 @@ from .runtime_config import validate_deployment
 from .schemas import (
     AnalysisEnvelope,
     AnalysisRequest,
+    BYOKTestRequest,
     ChallengeRequest,
     ChallengeResponse,
     DebateRequest,
@@ -182,11 +186,32 @@ DEPLOYMENT_ENV = validate_deployment(
 )
 app.add_middleware(HealthCheckTrustedHost, allowed_hosts=allowed_hosts)
 app.include_router(voice_router)
+@app.middleware("http")
+async def byok_headers(request: Request, call_next):
+    """Parse and scope a learner's own-key headers to this one request."""
+    config = None
+    if any(name in request.headers for name in _byok.HEADER_NAMES):
+        try:
+            config = _byok.byok_from_headers(request.headers)
+        except _byok.BYOKError as error:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": f"Your API key settings could not be used: {error}"},
+            )
+    with _byok.byok_request(config):
+        return await call_next(request)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-BYOK-Base-URL",
+        "X-BYOK-API-Key",
+        "X-BYOK-Model",
+    ],
 )
 
 
@@ -738,3 +763,55 @@ async def presentation_coach(request: PresentationRequest) -> PresentationReport
         ) from error
     finally:
         stream_slots.release()
+
+
+def _short(text: str, limit: int = 300) -> str:
+    clean = " ".join(str(text).split())
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
+
+
+@app.post(
+    "/api/byok/test",
+    dependencies=[Depends(authenticate_request)],
+)
+async def byok_test(request: BYOKTestRequest) -> dict[str, object]:
+    """Check one learner's own key end to end: reach the provider, read a reply.
+
+    The key is used for this request only; nothing about it is stored or logged.
+    The reply is a single token, so the call costs the learner's cheapest tier.
+    """
+    try:
+        config = _byok.validate(request.base_url, request.api_key, request.model)
+    except _byok.BYOKError as error:
+        return {"ok": False, "error": str(error)}
+    started = asyncio.get_running_loop().time()
+    try:
+        with _byok.byok_scope(config):
+            await asyncio.wait_for(
+                chat(
+                    [{"role": "user", "content": "Reply with the single word ready."}],
+                    temperature=0,
+                    num_predict=64,
+                ),
+                timeout=30,
+            )
+    except HTTPError as error:
+        status = getattr(error.response, "status_code", None)
+        detail = ""
+        response = getattr(error, "response", None)
+        try:
+            detail = response.text if response is not None else str(error)
+        except Exception:  # noqa: BLE001 - the provider's body is unreadable
+            detail = str(error)
+        suffix = f": {_short(detail)}" if detail else ""
+        return {"ok": False, "error": f"the provider answered {status or 'an error'}{suffix}"}
+    except TimeoutError:
+        return {"ok": False, "error": "the provider did not answer within 30 seconds"}
+    except Exception as error:  # noqa: BLE001 - the transport can fail in any number of ways
+        return {"ok": False, "error": f"{type(error).__name__}: {_short(str(error))}"}
+    return {
+        "ok": True,
+        "model": config.model,
+        "host": urlparse(config.base_url).hostname or "",
+        "ms": int((asyncio.get_running_loop().time() - started) * 1000),
+    }

@@ -126,7 +126,7 @@ def test_a_plan_request_accepts_an_empty_archive_but_not_a_bad_experience_level(
 
 
 def test_model_backed_requests_accept_only_the_supported_local_models():
-    assert DebateRequest(**_debate(model="gemma4:e4b")).model == "gemma4:e4b"
+    assert DebateRequest(**_debate(model="qwen3.5:4b")).model == "qwen3.5:4b"
     assert AnalysisRequest(
         topic="Should schools ban phones?",
         learner_position="for",
@@ -137,9 +137,9 @@ def test_model_backed_requests_accept_only_the_supported_local_models():
         topic="Should schools ban phones?",
         latest="Attention improves.",
         depth=0,
-        model="gemma4:e4b",
-    ).model == "gemma4:e4b"
-    assert PlanRequest(model="gemma4:e4b").model == "gemma4:e4b"
+        model="qwen3.5:4b",
+    ).model == "qwen3.5:4b"
+    assert PlanRequest(model="qwen3.5:4b").model == "qwen3.5:4b"
     # Omitting a model keeps the server default.
     assert DebateRequest(**_debate()).model is None
     with pytest.raises(ValidationError):

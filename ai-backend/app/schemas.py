@@ -172,6 +172,14 @@ class AnalysisGaps(BaseModel):
     gaps: list[str] = Field(default_factory=list, max_length=3)
 
 
+class BYOKTestRequest(BaseModel):
+    """A learner checking their own OpenAI-compatible endpoint from Settings."""
+
+    base_url: str = Field(min_length=1, max_length=300)
+    api_key: str = Field(min_length=1, max_length=512)
+    model: str = Field(min_length=1, max_length=128)
+
+
 class AnalysisEnvelope(BaseModel):
     ratings: RubricRatings | None = None
     fallacies: list[FallacyFlag] = Field(default_factory=list, max_length=8)

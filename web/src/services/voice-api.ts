@@ -93,6 +93,8 @@ export type VoiceConfig = {
   /** The reply length from Settings, so a spoken round honours it too. */
   reply_length?: "concise" | "standard";
   model?: LocalModel;
+  /** The learner's own endpoint for model calls, if enabled in Settings. */
+  byok?: { base_url: string; model: string; api_key: string };
   reset?: boolean;
   history?: Array<{ speaker: "learner" | "opponent"; content: string }>;
 };

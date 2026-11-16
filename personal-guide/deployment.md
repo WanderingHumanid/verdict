@@ -90,6 +90,7 @@ The API verifies the JWT against Supabase and holds **no database key** — that
 | `ALLOWED_HOSTS` | `your-api.onrender.com` (the API host, no `https://`) |
 | `LLM_PROVIDER` | `openai` |
 | `OPENAI_JSON_MODE` | `json_object` |
+| `BYOK_ALLOWED_HOSTS` | (optional) extra hosts learners may point their key at, comma-separated; https only. Loopback http is always allowed |
 | `OPENAI_REASONING_EFFORT` | leave empty — the backend auto-sets `low` for gpt-oss models so the review's JSON branches don't return empty completions (`json_validate_failed`) |
 | `STT_PROVIDER` | `hosted` — sends closing takes to Groq Whisper instead of downloading a model |
 | `STT_API_MODEL` | `whisper-large-v3-turbo` |
@@ -145,6 +146,16 @@ Build from `ai-backend/Dockerfile` with `EXTRAS` empty, keep `VOICE_TTS=auto`, a
 4. Deploy. Open the `*.pages.dev` URL, sign in, and run one typed turn.
 
 Keep the CSP from `render.yaml` in mind: `connect-src` must allow the API origin and your Supabase project (the current broad `https:` works; narrow it only after everything loads).
+
+---
+
+## 5a. Learners bring their own keys (BYOK)
+
+Teammates can use the shared deployment key, or bring their own: **Settings → Your own API key**. Groq (`gsk_…`), OpenAI (`sk-…`), or any OpenAI-compatible endpoint with its base URL and model id. The key is stored only in the browser's local storage, sent as headers with each AI request, validated and used for that request only, and never written to disk or logged. The screen's **Test connection** button makes one cheap call against the provider before the key is used for real.
+
+- **Hosts allowed by default:** Groq, OpenAI, OpenRouter, Mistral, DeepSeek, Together, xAI, Cloudflare AI Gateway. Self-hosted or another provider? Set `BYOK_ALLOWED_HOSTS` on Render (comma-separated; https only; `http://127.0.0.1` and `localhost` are always permitted for developer machines).
+- **Precedence:** a learner's enabled key is used for turns, reviews, the weighted judge, delivery coaching, voice and practice plans for their own requests; the shared key stays the fallback for everyone else.
+- **Local model section:** hidden on the Pages build, because the browser cannot reach the developer machine's Ollama. It reappears on localhost (`localhost`, `127.0.0.1`, `[::1]`), or anywhere the build sets `VITE_LOCAL_MODELS=1`.
 
 ---
 

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { USER_ID, seedSignedIn } from "./support";
 
-const GEMMA = "gemma4:e4b";
+const QWEN = "qwen3.5:4b";
 
 async function mockSupabase(page: Page) {
   await page.route("**/rest/v1/**", async (route) => {
@@ -39,7 +39,7 @@ async function mockSupabase(page: Page) {
   await page.route("**/auth/v1/**", (route) => route.fulfill({ json: {} }));
 }
 
-test("switching the local model reaches the next health check and debate turn", async ({ page }) => {
+test("the local model choice reaches the next health check and debate turn", async ({ page }) => {
   const healthModels: string[] = [];
   const turnModels: Array<string | undefined> = [];
   const warmModels: string[] = [];
@@ -79,29 +79,30 @@ test("switching the local model reaches the next health check and debate turn", 
   });
 
   await expect(page.getByRole("heading", { name: "Local model" })).toBeVisible();
-  const gemma = page.getByRole("radio", { name: /Gemma 4 E4B/ });
-  await gemma.click();
-  await expect(gemma).toHaveAttribute("aria-checked", "true");
+  const qwen = page.getByRole("radio", { name: /Qwen 3\.5 4B/ });
+  await qwen.click();
+  await expect(qwen).toHaveAttribute("aria-checked", "true");
+  // Gemma is gone from the options entirely.
+  await expect(page.getByRole("radio", { name: /Gemma/ })).toHaveCount(0);
+  await expect(page.getByText("gemma4:e4b")).toHaveCount(0);
 
   const stored = await page.evaluate(
     (key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").model,
     `verdict-app-settings-v1-${USER_ID}`,
   );
-  expect(stored).toBe(GEMMA);
-  await expect.poll(() => warmModels).toContain("qwen3.5:4b");
-  await expect.poll(() => warmModels).toContain(GEMMA);
+  expect(stored).toBe(QWEN);
+  await expect.poll(() => warmModels).toContain(QWEN);
 
   await page.evaluate(() => {
     window.location.hash = "#/home";
   });
   await page.getByRole("button", { name: "Set up debate" }).first().click();
   await expect(page.getByRole("heading", { name: /Set up your debate/ })).toBeVisible();
-  await expect.poll(() => healthModels).toContain(GEMMA);
+  await expect.poll(() => healthModels).toContain(QWEN);
 
   for (const heading of ["Your motion", "Choose your side.", "Your opponent"]) {
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
     if (heading === "Choose your side.") {
-      // The affirmative side opens, so pick Against to let the opponent speak first.
       await page.locator(".fixture-side-options").getByRole("button", { name: /Against/ }).click();
     }
     await page.getByRole("button", { name: "Continue" }).click();
@@ -110,5 +111,86 @@ test("switching the local model reaches the next health check and debate turn", 
   await page.getByRole("button", { name: "Start rehearsal" }).click();
 
   await expect(page.getByText("LIVE REHEARSAL")).toBeVisible();
-  await expect.poll(() => turnModels).toContain(GEMMA);
+  await expect.poll(() => turnModels).toContain(QWEN);
+});
+
+test("your own API key stays in the browser and rides the debate stream", async ({ page }) => {
+  const testRequests: Array<{ base_url: string; api_key: string; model: string }> = [];
+  let streamHeaders: Record<string, string> = {};
+
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await page.route("**/api/model/warm*", (route) =>
+    route.fulfill({ json: { status: "ready", model_available: true, model_loaded: true } }),
+  );
+  await page.route("**/api/health*", (route) =>
+    route.fulfill({ json: { status: "ready", model_available: true, laya_available: false } }),
+  );
+  await page.route("**/api/byok/test", async (route) => {
+    testRequests.push(route.request().postDataJSON() as { base_url: string; api_key: string; model: string });
+    return route.fulfill({ json: { ok: true, host: "api.groq.com", ms: 42, model: "openai/gpt-oss-20b" } });
+  });
+  await page.route("**/api/debate/stream", async (route) => {
+    streamHeaders = route.request().headers();
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+      body:
+        `data: ${JSON.stringify({ final_delta: "Which evidence supports that?" })}\n\n` +
+        "data: [DONE]\n\n",
+    });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => window.location.hash === "#/home");
+  await page.evaluate(() => {
+    window.location.hash = "#/settings";
+  });
+
+  await expect(page.getByRole("heading", { name: "Your own API key" })).toBeVisible();
+  // The Groq preset fills base URL and model.
+  await page.getByRole("button", { name: /^Groq/ }).click();
+  await expect(page.getByRole("textbox", { name: "Base URL" })).toHaveValue("https://api.groq.com/openai/v1");
+  await expect(page.getByRole("textbox", { name: "Model" })).toHaveValue("openai/gpt-oss-20b");
+
+  await page.getByRole("textbox", { name: "API key" }).fill("gsk_test_1234567890");
+  await page.getByRole("checkbox", { name: "Use my key for model calls" }).check();
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("Connected to api.groq.com in 42 ms.")).toBeVisible();
+  expect(testRequests).toHaveLength(1);
+  expect(testRequests[0]).toEqual({
+    base_url: "https://api.groq.com/openai/v1",
+    model: "openai/gpt-oss-20b",
+    api_key: "gsk_test_1234567890",
+  });
+
+  const stored = await page.evaluate(() => JSON.parse(window.localStorage.getItem("verdict-byok-v1") ?? "{}"));
+  expect(stored.enabled).toBe(true);
+  expect(stored.apiKey).toBe("gsk_test_1234567890");
+
+  // The key rides the next debate turn untouched.
+  await page.evaluate(() => {
+    window.location.hash = "#/home";
+  });
+  await page.getByRole("button", { name: "Set up debate" }).first().click();
+  for (const heading of ["Your motion", "Choose your side.", "Your opponent"]) {
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    if (heading === "Choose your side.") {
+      await page.locator(".fixture-side-options").getByRole("button", { name: /Against/ }).click();
+    }
+    await page.getByRole("button", { name: "Continue" }).click();
+  }
+  await page.getByRole("button", { name: "Start rehearsal" }).click();
+  await expect(page.getByText("LIVE REHEARSAL")).toBeVisible();
+  await expect.poll(() => streamHeaders["x-byok-api-key"]).toBe("gsk_test_1234567890");
+  expect(streamHeaders["x-byok-base-url"]).toBe("https://api.groq.com/openai/v1");
+  expect(streamHeaders["x-byok-model"]).toBe("openai/gpt-oss-20b");
+
+  // Forgetting wipes the key from this browser entirely.
+  await page.evaluate(() => {
+    window.location.hash = "#/settings";
+  });
+  await page.getByRole("button", { name: "Forget key" }).click();
+  const forgotten = await page.evaluate(() => window.localStorage.getItem("verdict-byok-v1"));
+  expect(forgotten).toBeNull();
 });

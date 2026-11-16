@@ -205,6 +205,7 @@ const SETTINGS_SECTION_IDS = new Set([
   "settings-practice",
   "settings-coach",
   "settings-model",
+  "settings-byok",
   "settings-appearance",
   "settings-security",
   "settings-data",

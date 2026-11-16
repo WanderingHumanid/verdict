@@ -1,4 +1,5 @@
 import { apiUrl } from "../config";
+import { withByok } from "./byok";
 import type { LocalModel } from "./app-settings";
 
 export type PresentationSegment = { text: string; start: number; end: number };
@@ -94,7 +95,7 @@ export async function coachPresentation(input: {
   if (input.accessToken) headers.Authorization = `Bearer ${input.accessToken}`;
   const response = await fetch(apiUrl("/api/presentation/coach"), {
     method: "POST",
-    headers,
+    headers: withByok(headers),
     credentials: "omit",
     signal: input.signal,
     body: JSON.stringify({

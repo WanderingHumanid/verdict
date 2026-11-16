@@ -325,12 +325,12 @@ def test_a_request_can_switch_to_an_allowlisted_local_model(monkeypatch):
         return httpx.Response(200, json={"message": {"content": "local reply"}})
 
     _transport(handler)
-    with providers.use_model("gemma4:e4b"):
-        assert providers.model_name() == "gemma4:e4b"
+    with providers.use_model("qwen3.5:4b"):
+        assert providers.model_name() == "qwen3.5:4b"
         asyncio.run(providers.chat([{"role": "user", "content": "hi"}]))
     # The override is scoped to the request, not process-wide.
     assert providers.model_name() == "qwen3.5:4b"
-    assert seen == ["gemma4:e4b"]
+    assert seen == ["qwen3.5:4b"]
 
 
 def test_an_unknown_model_cannot_escape_the_allowlist(monkeypatch):

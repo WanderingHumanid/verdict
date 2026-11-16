@@ -6,12 +6,7 @@ export const LOCAL_MODEL_OPTIONS = [
   {
     id: "qwen3.5:4b",
     name: "Qwen 3.5 4B",
-    detail: "The compact default. Quick replies for everyday rehearsals.",
-  },
-  {
-    id: "gemma4:e4b",
-    name: "Gemma 4 E4B",
-    detail: "A different voice and reasoning style for varied practice.",
+    detail: "The supported local model. Quick replies for everyday rehearsals.",
   },
 ] as const;
 
@@ -20,6 +15,22 @@ export const DEFAULT_LOCAL_MODEL: LocalModel = "qwen3.5:4b";
 
 export function isLocalModel(value: unknown): value is LocalModel {
   return LOCAL_MODEL_OPTIONS.some((option) => option.id === value);
+}
+
+/**
+ * The "Local model" section only makes sense on the developer's machine, where
+ * Ollama is actually listening. A deployed instance cannot reach one, so the
+ * section is hidden unless the page is served from a loopback host (or the
+ * build explicitly opts in with VITE_LOCAL_MODELS=1).
+ */
+export function isLocalSetup(): boolean {
+  try {
+    if (import.meta.env?.VITE_LOCAL_MODELS === "1") return true;
+    const host = window.location?.hostname ?? "";
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
 export type ApplicationSettings = {
