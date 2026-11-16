@@ -61,7 +61,6 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
   const modeRef = useRef<SpeechMode>("push_to_talk");
   const finalRef = useRef("");
   const restartRef = useRef(0);
-  const startedAtRef = useRef(0);
 
   const [listening, setListening] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
@@ -120,7 +119,6 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
       modeRef.current = mode;
       finalRef.current = "";
       activeRef.current = true;
-      startedAtRef.current = Date.now();
 
       const recognition = new RecognitionCtor();
       recognition.lang = "en-US";
@@ -175,29 +173,16 @@ export function useBrowserSpeechInput(options: BrowserSpeechOptions) {
           }, 250);
           return;
         }
-        if (!sendFinal("push_to_talk")) {
-          // Chrome can fire onend during the gap between the tap and the first
-          // word. Reopen briefly instead of ending an empty turn.
-          if (Date.now() - startedAtRef.current < 1500) {
-            restartRef.current = window.setTimeout(() => {
-              if (!activeRef.current || pausedRef.current) return;
-              try {
-                recognitionRef.current?.start();
-              } catch {
-                /* Already restarting. */
-              }
-            }, 150);
-            return;
+        // Chrome ends recognition during pauses even in continuous mode. For
+        // push-to-talk that must not send the turn — only the second tap does.
+        restartRef.current = window.setTimeout(() => {
+          if (!activeRef.current || pausedRef.current) return;
+          try {
+            recognitionRef.current?.start();
+          } catch {
+            /* Already restarting. */
           }
-          activeRef.current = false;
-          setListening(false);
-          setLevel(0);
-          setNotice("I didn't catch that. Tap the microphone and try again.");
-          return;
-        }
-        activeRef.current = false;
-        setListening(false);
-        setLevel(0);
+        }, 150);
       };
 
       recognitionRef.current = recognition;
