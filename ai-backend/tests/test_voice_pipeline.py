@@ -184,6 +184,59 @@ def test_each_sentence_is_synthesised_and_sent_separately():
     assert result.audio_sentences == 3
 
 
+class BatchEngine(FakeEngine):
+    """A hosted engine: one request may render the whole reply."""
+
+    batch = True
+    max_chars = 200
+
+
+def test_a_batched_engine_synthesises_the_whole_reply_once():
+    recorder = Recorder()
+    engine = BatchEngine()
+
+    result = _run(recorder, engine=engine, openers=None, respond=_responder())
+
+    assert engine.calls == [(REPLY, "skeptic")]
+    assert recorder.captions() == [REPLY]
+    assert result.audio_sentences == 1
+    assert result.timings["tts_engine"] == "fake-kokoro"
+    reply_index = next(
+        index
+        for index, (kind, frame) in enumerate(recorder.frames)
+        if kind == "json" and frame["type"] == "reply"
+    )
+    audio_index = next(
+        index for index, (kind, _frame) in enumerate(recorder.frames) if kind == "audio"
+    )
+    assert reply_index < audio_index
+
+
+def test_a_failed_batched_engine_asks_the_browser_to_speak():
+    recorder = Recorder()
+    engine = BatchEngine(fail_on=1)
+
+    result = _run(recorder, engine=engine, openers=None, respond=_responder())
+
+    assert recorder.captions() == []
+    assert result.timings["tts_engine"] == "none"
+    assert any(
+        event["type"] == "tts" and event["tts"] == "none" for event in recorder.events
+    )
+    assert any(event["type"] == "notice" for event in recorder.events)
+
+
+def test_a_batched_engine_skips_the_opener_cache():
+    engine = BatchEngine()
+    cache = OpenerCache(engine)
+
+    asyncio.run(cache.warm())
+
+    assert engine.calls == []
+    assert asyncio.run(cache.take("skeptic")) is None
+
+
+
 def test_the_next_sentence_renders_while_the_previous_one_is_sent():
     order: list[str] = []
 

@@ -1,13 +1,18 @@
-"""Kokoro-82M speech synthesis, in process, on the CPU.
+"""Speech synthesis: Kokoro on the laptop, Groq Orpheus in a deployment.
 
 Why in process: the laptop GPU is 6 GB and shared with the 4B debate model. A
 second GPU resident would push the LLM into system memory, so speech runs on the
 CPU (measured cost is in docs/VOICE.md). Why Kokoro: Apache-2.0 weights and
 runtime, 82M parameters, and 54 English voices that can be blended.
 
-The engine is optional. If the model files, espeak-ng, or onnxruntime are
-missing, ``available`` is False and the browser falls back to its own
-``speechSynthesis``; the debate still works, it is just silent on the server.
+A free deployment has neither the memory nor the CPU for Kokoro. ``VOICE_TTS=groq``
+uses the same Groq key as the debate model and Groq's hosted Orpheus voices. A
+hosted engine is *batched*: the pipeline renders the reply in as few requests as
+the model allows, because Groq's free TTS allowance is counted in requests.
+
+The engine is optional. If no weights or hosted key are available, ``available``
+is False and the browser falls back to its own ``speechSynthesis``; the debate
+still works, it is just silent on the server.
 """
 
 import asyncio
@@ -16,9 +21,12 @@ import logging
 import os
 import re
 import wave
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +83,32 @@ VOICES: dict[str, VoiceProfile] = {
     "moderator": VoiceProfile(("am_puck",), (1.0,), 1.0, "en-us", "neutral announcer"),
 }
 
-_MARKUP = re.compile(r"[*_`#>]+")
+# Groq's hosted Orpheus voices. One voice per persona keeps the three opponents
+# separable by timbre, not only by their words; speed is the same cue Kokoro uses.
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_MODEL = "canopylabs/orpheus-v1-english"
+# Hard per-request limit, stated in the Groq Orpheus docs. Enforced verbatim.
+GROQ_INPUT_LIMIT = 200
+GROQ_VOICES: dict[str, str] = {
+    "strategist": "troy",
+    "skeptic": "hannah",
+    "diplomat": "daniel",
+    "moderator": "austin",
+}
+GROQ_DESCRIPTIONS: dict[str, str] = {
+    "strategist": "troy — lower, even, deliberate",
+    "skeptic": "hannah — brighter and quicker",
+    "diplomat": "daniel — unhurried and warm",
+    "moderator": "austin — neutral announcer",
+}
+GROQ_SPEEDS: dict[str, float] = {
+    "strategist": 0.94,
+    "skeptic": 1.06,
+    "diplomat": 0.92,
+    "moderator": 1.0,
+}
+
+_MARKUP = re.compile(r"[*_`]+|^[ \t]*[#>]+[ \t]*", re.MULTILINE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _CLAUSE_END = re.compile(r"(?<=[,;:])\s+")
 
@@ -101,7 +134,7 @@ class SpeechEngine(Protocol):
 
 def strip_markup(text: str) -> str:
     """Speech reads the words, not the formatting."""
-    return _MARKUP.sub(" ", text or "").strip()
+    return _MARKUP.sub("", text or "").strip()
 
 
 def split_sentences(text: str, *, max_words: int = 34, min_words: int = 3) -> list[str]:
@@ -166,8 +199,83 @@ def wav_bytes(samples, sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
+def wav_meta(data: bytes) -> tuple[int, int]:
+    """Sample rate and duration of a WAV clip; a safe estimate for anything else."""
+    try:
+        with wave.open(io.BytesIO(data), "rb") as handle:
+            rate = handle.getframerate()
+            frames = handle.getnframes()
+            return rate, int(round(frames / rate * 1000)) if rate else 0
+    except (wave.Error, EOFError):
+        # The API asks for WAV, but a proxy or a provider change may return MP3.
+        # Duration only drives captions and timing, so an estimate is enough.
+        return 24000, max(0, len(data) // 32)
+
+
+def group_sentences(sentences: list[str], max_chars: int) -> list[str]:
+    """Join sentences into hosted requests without cutting a word.
+
+    Orpheus rejects any input over 200 characters, so callers pass 200. Groups
+    are never cut mid-sentence; a sentence longer than the budget is split on
+    words. Sending one request per sentence would be chattier and no cheaper.
+    """
+    limit = max(1, int(max_chars))
+    groups: list[str] = []
+    current = ""
+    for sentence in sentences:
+        clean = " ".join(sentence.split())
+        if not clean:
+            continue
+        pieces = _split_text(clean, limit) if len(clean) > limit else [clean]
+        for piece in pieces:
+            candidate = f"{current} {piece}".strip()
+            if current and len(candidate) > limit:
+                groups.append(current)
+                current = piece
+            else:
+                current = candidate
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _split_text(text: str, limit: int) -> list[str]:
+    words = text.split()
+    pieces: list[str] = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if current and len(candidate) > limit:
+            pieces.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def persona_voice_descriptions(engine: "SpeechEngine") -> dict[str, str]:
+    """What the room shows about each persona's voice, whoever is speaking."""
+    descriptions = getattr(engine, "voice_descriptions", None)
+    if isinstance(descriptions, dict) and descriptions:
+        return descriptions
+    return {key: profile.description for key, profile in VOICES.items()}
+
+
+async def _post_speech(
+    url: str, headers: dict[str, str], payload: dict
+) -> httpx.Response:
+    """Single seam for the hosted request, so tests never touch the network."""
+    timeout = max(15, _int_env("TTS_TIMEOUT", 90))
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        return await client.post(url, headers=headers, json=payload)
+
+
 class KokoroEngine:
     """Lazy, single-flight Kokoro wrapper. One ONNX session for the process."""
+
+    batch = False
 
     def __init__(
         self,
@@ -265,15 +373,261 @@ class SilentEngine:
 
     available = False
     label = "none"
+    batch = False
 
     async def synthesise(self, text: str, persona: str) -> AudioClip | None:
         return None
 
 
+class GroqEngine:
+    """Hosted Orpheus speech, in 200-character requests.
+
+    ``batch`` tells the pipeline not to ask for a clip per sentence. Orpheus
+    rejects any input over 200 characters, so a reply is rendered in as few
+    ≤200-character chunks as it needs. Groq's free TTS allowance is 10
+    requests/minute and 100/day; per-sentence requests would waste that on a
+    six-sentence reply.
+    """
+
+    batch = True
+
+    def __init__(self) -> None:
+        base = os.getenv("TTS_API_BASE", "").strip() or GROQ_BASE_URL
+        key = os.getenv("TTS_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+        self.api_base = base.rstrip("/")
+        self.api_key = key
+        self.model = os.getenv("TTS_MODEL", GROQ_MODEL).strip() or GROQ_MODEL
+        # Orpheus is a 200-character-per-request model. Clamp, not just default.
+        requested = _int_env("TTS_MAX_CHARS", 200)
+        self.max_chars = max(100, min(GROQ_INPUT_LIMIT, requested))
+        self.label = "groq-orpheus"
+        self.available = bool(self.api_key and self.api_base)
+        self.voice_descriptions = dict(GROQ_DESCRIPTIONS)
+        self._learned_limit = False
+        self._voices = {
+            persona: (os.getenv(f"TTS_VOICE_{persona.upper()}", "").strip() or default)
+            for persona, default in GROQ_VOICES.items()
+        }
+        self._cache: OrderedDict[tuple[str, float, str], AudioClip] = OrderedDict()
+        self._cache_limit = 12
+        self._lock = asyncio.Lock()
+
+    def _voice_name(self, persona: str) -> str:
+        return self._voices.get(persona, self._voices["moderator"])
+
+    def _speed(self, persona: str) -> float:
+        return GROQ_SPEEDS.get(persona, 1.0)
+
+    def _cache_get(self, key: tuple[str, float, str]) -> AudioClip | None:
+        clip = self._cache.get(key)
+        if clip is not None:
+            self._cache.move_to_end(key)
+        return clip
+
+    def _cache_put(self, key: tuple[str, float, str], clip: AudioClip) -> None:
+        self._cache[key] = clip
+        self._cache.move_to_end(key)
+        while len(self._cache) > self._cache_limit:
+            self._cache.popitem(last=False)
+
+    async def synthesise(self, text: str, persona: str) -> AudioClip | None:
+        """Render one reply, or one moderator line, through Groq."""
+        if not self.available:
+            return None
+        spoken = " ".join(strip_markup(text).split())
+        if not spoken:
+            return None
+        voice = self._voice_name(persona)
+        speed = self._speed(persona)
+        key = (voice, speed, spoken)
+        cached = self._cache_get(key)
+        if cached is not None:
+            return cached
+        async with self._lock:
+            # A second sentence may have asked for the same line while the first
+            # request was in flight.
+            cached = self._cache_get(key)
+            if cached is not None:
+                return cached
+            if len(spoken) > self.max_chars:
+                clip = await self._synthesise_long(spoken, voice, speed)
+            else:
+                clip = await self._request(spoken, voice, speed)
+            if clip is not None:
+                self._cache_put(key, clip)
+            return clip
+
+    async def _synthesise_long(
+        self, text: str, voice: str, speed: float
+    ) -> AudioClip | None:
+        """Split an unusually long reply across a few requests and join the WAVs."""
+        pieces = _split_text(text, self.max_chars)
+        clips: list[AudioClip] = []
+        for piece in pieces:
+            clip = await self._request(piece, voice, speed)
+            if clip is None:
+                return None
+            clips.append(clip)
+        return _join_wav(clips)
+
+    async def _request(self, text: str, voice: str, speed: float) -> AudioClip | None:
+        payload = {
+            "model": self.model,
+            "input": text,
+            "voice": voice,
+            "response_format": "wav",
+            "speed": speed,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        try:
+            response = await _post_speech(f"{self.api_base}/audio/speech", headers, payload)
+            if response.status_code == 429:
+                delay = _retry_after(response)
+                logger.warning("Hosted TTS is rate-limited; retrying in %.1fs.", delay)
+                await asyncio.sleep(delay)
+                response = await _post_speech(f"{self.api_base}/audio/speech", headers, payload)
+        except httpx.TimeoutException:
+            logger.warning("Hosted TTS timed out; continuing without audio.")
+            return None
+        except httpx.HTTPError as error:
+            logger.warning("Hosted TTS is unreachable (%s); continuing without audio.", error)
+            return None
+
+        if response.status_code >= 400:
+            logger.warning(
+                "Hosted TTS failed (%d)%s", response.status_code, _error_detail(response)
+            )
+            if response.status_code in (401, 403):
+                # No later turn can succeed with this key. Stop spending a
+                # request per reply; the socket has already told the client to
+                # use its own voice.
+                self.available = False
+                logger.warning("Hosted TTS disabled for this process: the API key was rejected.")
+            # Providers sometimes enforce a smaller input than their docs say.
+            # Learn it once, then split the same text instead of failing a turn.
+            if (
+                response.status_code in (400, 413)
+                and not self._learned_limit
+                and len(text) > GROQ_INPUT_LIMIT
+            ):
+                self._learned_limit = True
+                self.max_chars = max(100, min(GROQ_INPUT_LIMIT, len(text) // 2))
+                logger.warning(
+                    "Hosted TTS rejected a %d-character input; retrying in <=%d-character chunks.",
+                    len(text),
+                    self.max_chars,
+                )
+                return await self._synthesise_long(text, voice, speed)
+            return None
+
+        if not response.content:
+            logger.warning("Hosted TTS returned an empty clip; continuing without audio.")
+            return None
+        content_type = response.headers.get("content-type", "")
+        if "application/json" in content_type:
+            logger.warning("Hosted TTS returned JSON instead of audio%s.", _error_detail(response))
+            return None
+
+        sample_rate, duration_ms = wav_meta(response.content)
+        return AudioClip(
+            data=response.content,
+            text=text,
+            sample_rate=sample_rate,
+            duration_ms=duration_ms,
+        )
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _retry_after(response: httpx.Response) -> float:
+    raw = response.headers.get("retry-after", "")
+    try:
+        return min(20.0, max(1.0, float(raw)))
+    except (TypeError, ValueError):
+        return 7.0
+
+
+def _error_detail(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+        if isinstance(body, dict):
+            error = body.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            if message:
+                return f": {str(message)[:200]}"
+    except (ValueError, AttributeError):
+        pass
+    text = (response.text or "").strip()
+    return f": {text[:200]}" if text else ""
+
+
+def _join_wav(clips: list[AudioClip]) -> AudioClip | None:
+    """Join same-format WAV clips into one, preserving the caption text."""
+    if not clips:
+        return None
+    if len(clips) == 1:
+        return clips[0]
+    try:
+        output = io.BytesIO()
+        with wave.open(output, "wb") as merged:
+            with wave.open(io.BytesIO(clips[0].data), "rb") as first:
+                merged.setnchannels(first.getnchannels())
+                merged.setsampwidth(first.getsampwidth())
+                merged.setframerate(first.getframerate())
+            for clip in clips:
+                with wave.open(io.BytesIO(clip.data), "rb") as source:
+                    merged.writeframes(source.readframes(source.getnframes()))
+        data = output.getvalue()
+        sample_rate, duration_ms = wav_meta(data)
+        return AudioClip(
+            data=data,
+            text=" ".join(clip.text for clip in clips),
+            sample_rate=sample_rate,
+            duration_ms=duration_ms,
+        )
+    except (wave.Error, EOFError) as error:
+        logger.warning("Hosted TTS clips could not be joined (%s).", error)
+        return None
+
+
 def build_engine() -> SpeechEngine:
-    """The engine for this process, honouring VOICE_TTS=off."""
+    """The engine for this process, honouring VOICE_TTS."""
     mode = os.getenv("VOICE_TTS", "auto").strip().lower()
     if mode in ("off", "none", "0", "false"):
         logger.info("Voice synthesis disabled by VOICE_TTS=%s", mode)
         return SilentEngine()
-    return KokoroEngine()
+    if mode in ("groq", "orpheus", "hosted", "openai"):
+        hosted = GroqEngine()
+        if hosted.available:
+            logger.info("Voice synthesis uses hosted Groq Orpheus (%s).", hosted.model)
+            return hosted
+        logger.warning(
+            "VOICE_TTS=%s needs OPENAI_API_KEY or TTS_API_KEY; using browser speech.",
+            mode,
+        )
+        return SilentEngine()
+    kokoro = KokoroEngine()
+    if kokoro.available:
+        return kokoro
+    if mode not in ("kokoro",):
+        hosted = GroqEngine()
+        configured = bool(os.getenv("TTS_API_KEY", "").strip()) or (
+            "groq" in os.getenv("OPENAI_BASE_URL", "").lower()
+            and bool(os.getenv("OPENAI_API_KEY", "").strip())
+        )
+        if hosted.available and configured:
+            logger.info(
+                "Kokoro weights are absent; using hosted Groq Orpheus (%s).",
+                hosted.model,
+            )
+            return hosted
+    logger.info("No server speech engine is available; the browser will speak.")
+    return SilentEngine()

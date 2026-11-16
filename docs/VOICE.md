@@ -72,6 +72,16 @@ comma-separated name string in `create()`.
 | Diplomat | `bf_emma`, `bf_isabella` | 0.70 / 0.30 | 0.90 | unhurried and warm |
 | Moderator | `am_puck` | 1.00 | 1.00 | neutral announcer |
 
+On a free deployment the weights are absent, so `VOICE_TTS=groq` switches to
+Groq's hosted Orpheus voices: troy, hannah, daniel, and austin at the same pace
+cues. Orpheus rejects any request over 200 characters, so the pipeline splits
+every reply into 200-character or smaller chunks, captioned in order. Groq's
+free TTS plan is 10 requests/minute and 100/day (with a low daily token
+allowance); a standard reply costs several requests, so treat spoken rounds on a
+free deployment as quota-limited. Openers are not pre-rendered in this mode for
+the same reason. If the quota runs out, the client falls back to the browser
+voice and the room says so; the argument transcript is unaffected.
+
 **Not done: the blind listen gate.** The brief's P3 gate is "you can tell the
 three opponents apart with your eyes closed". An agent cannot listen, so this
 gate is **unverified**. What is verified is that the three personas differ in
@@ -134,9 +144,13 @@ API lives on another origin.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VOICE_TTS` | `auto` | `off` disables server speech entirely (browser `speechSynthesis` is used) |
+| `VOICE_TTS` | `auto` | `auto` = Kokoro when weights exist, else Groq Orpheus; `groq` = hosted Orpheus; `off` = browser `speechSynthesis` |
 | `KOKORO_MODEL`, `KOKORO_VOICES` | `models/kokoro/...` | weight paths |
 | `ESPEAK_DATA_PATH`, `ESPEAK_LIBRARY` | system paths | espeak-ng used by Kokoro |
+| `TTS_API_BASE`, `TTS_API_KEY` | Groq / `OPENAI_API_KEY` | hosted speech endpoint; falls back to the chat key |
+| `TTS_MODEL` | `canopylabs/orpheus-v1-english` | hosted voice model |
+| `TTS_MAX_CHARS` | `200` | Orpheus rejects any longer input; replies are split into chunks this size |
+| `TTS_VOICE_*` | troy/hannah/daniel/austin | per-persona Orpheus voices |
 | `VOICE_STT_MODEL` | `base.en` | voice-path checkpoint |
 | `VOICE_STT_DEVICE` | `cpu` | left on CPU on purpose |
 | `VOICE_STT_BEAM_SIZE` | `1` | short turns do not need a wide beam |

@@ -94,12 +94,14 @@ The API verifies the JWT against Supabase and holds **no database key** — that
 | `STT_API_MODEL` | `whisper-large-v3-turbo` |
 | `DEPLOYMENT_ENV` | `public` — enforces https origins and explicit hosts |
 | `MODEL_WARMUP` | `off` — there is no Ollama to warm |
-| `VOICE_TTS` | `off` — browser speech output (see §6) |
+| `VOICE_TTS` | `groq` — hosted Orpheus voices, split into ≤200-character requests (see §6) |
+| `TTS_MODEL` | `canopylabs/orpheus-v1-english` |
+| `TTS_MAX_CHARS` | `200` — Orpheus rejects any longer input; the backend splits automatically |
 | `RATE_LIMIT_PER_MINUTE` | `60` |
 | `MODEL_RATE_LIMIT_PER_MINUTE` | `12` — leave room for several users |
 | `MAX_ACTIVE_STREAMS` | `2` |
 
-`STT_API_BASE` and `STT_API_KEY` can be left empty: hosted transcription falls back to `OPENAI_BASE_URL` / `OPENAI_API_KEY`. Set them only when speech lives on a different provider than chat.
+`STT_API_BASE` and `STT_API_KEY` can be left empty: hosted transcription falls back to `OPENAI_BASE_URL` / `OPENAI_API_KEY`. The same is true of `TTS_API_KEY`; `TTS_API_BASE` defaults to Groq so chat can live on another provider without sending speech there.
 
 4. After deploy, check `https://your-api.onrender.com/api/health`. Expect:
    - `"provider": "OpenAI-compatible endpoint"`
@@ -147,18 +149,24 @@ Keep the CSP from `render.yaml` in mind: `connect-src` must allow the API origin
 
 ## 6. Voice in a deployment — the honest options
 
-The local voice pipeline (faster-whisper for input, Kokoro for output) is designed for your laptop. On a free host you have three choices:
+The local voice pipeline (faster-whisper for input, Kokoro for output) is designed for your laptop. On a free host there are two good choices.
 
-### Easiest (recommended for the team build)
-- **Output:** `VOICE_TTS=off`. The app already falls back to the browser's `speechSynthesis`; replies are read aloud at no cost and with no model files. Chrome/Edge work best.
-- **Input:** use **typed turns**, or the browser-speech test flag below.
+### Hosted Orpheus (recommended for the team build)
+- **Output:** `VOICE_TTS=groq`. The server renders the opponent's reply with Groq's free Orpheus voices and sends WAV frames exactly like the local Kokoro path. The browser's own voice is not involved, so it works on Linux where `speechSynthesis` often has no installed voices.
+- **Hard limit:** Orpheus accepts **at most 200 characters per request**. The backend splits every reply into 200-character or smaller chunks automatically; a typical reply costs **3–5 requests**. Groq's free plan allows **10 requests/minute and 100/day** (and a low daily token allowance — see below), so treat spoken rounds as limited on the deployed build.
+- **Personas:** `troy` (Strategist), `hannah` (Skeptic), `daniel` (Diplomat), `austin` (moderator), each at the same pace cue the Kokoro voice used. Override with `TTS_VOICE_*`.
+- **Failure:** the first failed request switches that reply to the browser voice and the room says so; the transcript is never lost.
+- **Input:** typed turns, or the browser-speech test flag below.
 - **Delivery takes:** work. `STT_PROVIDER=hosted` sends the closing audio to Groq's Whisper endpoint, which returns the segment timestamps the delivery scorer needs. No Whisper model is downloaded, so a 512 MB instance stays alive.
-- Result: typed or browser-spoken debate + spoken opponent + a complete closing take and weighted verdict. Fully free, no model downloads, no audio storage.
+- Result: spoken opponent + a complete closing take and weighted verdict. Fully free, no model downloads, no stored audio.
+
+### Browser voice fallback (`VOICE_TTS=off`)
+The app falls back to `speechSynthesis` when no server voice is configured. Chrome/Edge on Windows and macOS usually have usable voices; **Chromium on Linux often returns an empty voice list**, which is why the deployed app could show replies silently while the local Kokoro version spoke. The fallback now waits for `voiceschanged`, picks a distinct natural English voice per persona, and works around Chrome's `cancel()`/`speak()` race. If the platform truly has no voice, the room says so instead of pretending.
 
 ### Full voice on a free Hugging Face Space (optional)
-Only worth it if you want voice inside the deployed app rather than on your laptop.
-HF Spaces has enough RAM for local Whisper + Kokoro. You would:
-- keep `VOICE_TTS=auto`, install the `tts` dependency group, and download Kokoro's ~338 MB weights plus espeak-ng;
+Only worth it if you want local Whisper + Kokoro inside the deployment rather than on your laptop.
+HF Spaces has enough RAM for both. You would:
+- keep `VOICE_TTS=auto` and install the `tts` dependency group with Kokoro's ~338 MB weights plus espeak-ng;
 - let `base.en` Whisper download on first voice turn;
 - accept that Space restarts wipe the disk (50 GB is **ephemeral**), so weights must re-download after a restart;
 - account for the **GPL-3.0 espeak-ng** licence if the Space is redistributed.
@@ -179,16 +187,16 @@ Token Harbor is **text-only** (DeepSeek V4.1 Flash, MiMo V2.6 Flash, TH-Rudder) 
 
 | Provider | What | Free allowance | Card? |
 | --- | --- | --- | --- |
-| Browser `speechSynthesis` | TTS | unlimited; built into Chrome/Edge, already wired via `VOICE_TTS=off` | none |
+| Browser `speechSynthesis` | TTS | unlimited; built into Chrome/Edge, but often **no voices installed on Linux Chromium** — used only as the fallback via `VOICE_TTS=off` | none |
 | Browser `SpeechRecognition` | STT | free, but Chrome uploads audio to Google — used only behind `VITE_BROWSER_SPEECH=1` for the team test build | none |
 | **Groq free** | STT: `whisper-large-v3`, `whisper-large-v3-turbo` | **20 req/min, 2,000 req/day, 7,200 audio-sec/hour, 28,800 audio-sec/day (~8 h/day)**, 100 MB files | no |
-| Groq | TTS: `canopylabs/orpheus-v1-english` | docs list 10 req/min, 100 req/day on Free, but the models page marks Orpheus *preview* and priced — verify in your dashboard | no |
+| **Groq free** | TTS: `canopylabs/orpheus-v1-english` | **10 req/min, 100 req/day, 1.2K tokens/min, 3.6K tokens/day, hard 200-char input cap** — expect a few spoken debates per day; monitor `x-ratelimit-remaining-*` headers | no |
 | **Cloudflare Workers AI** | STT + TTS: `@cf/openai/whisper-large-v3-turbo` + `@cf/myshell-ai/melotts` | **10,000 Neurons/day total**; Whisper-turbo 46.63 neurons/audio-min (~214 min/day), MeloTTS 18.63 neurons/audio-min (~536 min/day) | no |
 | AssemblyAI | STT | one-time $50 trial credit, not a standing free tier | no |
 
-**Best API combo if you want deployed voice:** Groq Whisper-turbo for input + browser `speechSynthesis` for output. Largest free audio allowance, OpenAI-compatible endpoint, and `verbose_json` returns the segment timestamps the delivery scorer needs. This is now wired for **closing takes** (`STT_PROVIDER=hosted`). Spoken debate turns still use the browser-speech test flag or the local engine; moving `/ws/voice` onto hosted Whisper is a possible next step. Cloudflare Workers AI is the all-in-one alternative but shares one 10k-neuron/day budget between STT and TTS.
+**Best API combo if you want deployed voice:** Groq Whisper-turbo for input + Groq Orpheus for output, accepting Orpheus's free quota (~100 requests/day and a low daily token allowance; a reply is split into ≤200-character chunks). This is now wired for **closing takes** (`STT_PROVIDER=hosted`) and **spoken replies** (`VOICE_TTS=groq`). Spoken debate input still uses the browser-speech test flag or the local engine; moving `/ws/voice` onto hosted Whisper is a possible next step. If you burn through the free Orpheus quota on demo day, the room falls back to the browser's voice automatically. Cloudflare Workers AI (`@cf/deepgram/aura-1`) is a separate free allocation (~7,000 characters/day for ~10,000 neurons/day) if you add a Cloudflare API token; the backend cannot use it out of the box today.
 
-**Reality check:** the closing-take path in `ai-backend/app/speech.py` now speaks both languages: local faster-whisper (`STT_PROVIDER=local`) or any OpenAI-compatible `/audio/transcriptions` route (`STT_PROVIDER=hosted`). The live voice room still uses `voice/stt.py` (local faster-whisper) for its audio turns, and Kokoro remains local-only.
+**Reality check:** the closing-take path in `ai-backend/app/speech.py` speaks both languages: local faster-whisper (`STT_PROVIDER=local`) or any OpenAI-compatible `/audio/transcriptions` route (`STT_PROVIDER=hosted`). The voice room's output path in `app/voice/tts.py` now has three engines: Kokoro (local), Groq Orpheus (hosted, ≤200-character chunks), and silent/browser. Kokoro measured ~836 ms per ~2.5 s of audio on the showcase laptop, and ~2.7 s of CPU time for 10.3 s of audio at 2 threads, so a free Hugging Face Space with 2 vCPUs is viable if you want the real Kokoro voices in deployment. The live voice room still uses `voice/stt.py` (local faster-whisper) for its audio turns.
 
 ---
 
@@ -217,6 +225,7 @@ Then in the browser: sign in → one typed turn → check `drafting → checked`
 - **Cold starts:** Render free takes ~1 minute to wake after 15 minutes idle; an HF free Space sleeps after ~48 hours. Hit the URL a couple of minutes before a demo.
 - **Groq free limits:** `openai/gpt-oss-20b` allows 30 requests/min and 1,000/day at 8K tokens/min. A verdict fans out several calls, so a full review of a long round can approach the minute limit. If reviews start returning 429, wait a minute or shorten the round.
 - **Groq Whisper limits:** 20 requests/min, 2,000/day, and 7,200 audio-seconds/hour (~2 hours) for `whisper-large-v3-turbo`. Each closing take is one request, so a demo will not come close.
+- **Groq Orpheus limits:** 10 requests/min, 100/day, 1.2K tokens/min, 3.6K tokens/day, and 200 characters per request. A standard reply is typically 700 characters across 4 requests, so plan a handful of spoken debates per day on the free plan; watch the x-ratelimit-remaining-* headers if it matters.
 - **Don't paste the API key into the browser or git.** It belongs in the host's environment only; `VITE_` variables are public.
 - **Supabase free pauses after 1 week of inactivity**; visiting the project resumes it.
 - **Groq's free tier may retain prompts.** Don't put personal data into practice rounds.

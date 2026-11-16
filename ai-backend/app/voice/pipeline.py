@@ -22,11 +22,17 @@ from ..agents.debate import respond_stream
 from .openers import OpenerCache
 from .session import VoiceSession
 from .timings import TurnTimings
-from .tts import AudioClip, SpeechEngine, split_sentences
+from .tts import AudioClip, SpeechEngine, group_sentences, split_sentences
 
 logger = logging.getLogger(__name__)
 
 INTERRUPTED_MARK = "[interrupted]"
+HOSTED_VOICE_UNAVAILABLE = (
+    "The hosted voice is unavailable right now. Read the reply in the exchange."
+)
+HOSTED_VOICE_STOPPED = (
+    "The hosted voice stopped partway through. Read the rest in the exchange."
+)
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 SendAudio = Callable[[AudioClip, dict[str, Any]], Awaitable[None]]
@@ -101,6 +107,7 @@ async def run_turn(
     responder = respond or respond_stream
     control = control or TurnControl()
     started = time.perf_counter()
+    batched = bool(getattr(engine, "batch", False))
     timings = TurnTimings(sentences=0, stt_ms=stt_ms)
     timings.tts_engine = engine.label if engine.available else "none"
     if speech_end_ms and received_at_ms:
@@ -145,16 +152,17 @@ async def run_turn(
     await hooks.emit({"type": "state", "state": "thinking"})
 
     state = session.debate_state(latest, delivery_cue=delivery_cue)
+    prefetch = engine.available and not batched
     if respond is None:
-        events = respond_stream(state, voice_prefetch=engine.available)
+        events = respond_stream(state, voice_prefetch=prefetch)
     else:
         events = responder(state)
     graph = asyncio.create_task(
-        _collect(events, offer_prefetch if engine.available else None)
+        _collect(events, offer_prefetch if prefetch else None)
     )
 
     # The opener plays while the graph works; it carries no argument content.
-    if openers is not None and engine.available and not control.cancelled:
+    if openers is not None and engine.available and not batched and not control.cancelled:
         clip = await openers.take(session.persona)
         if clip is not None:
             timings.opener_used = True
@@ -220,51 +228,98 @@ async def run_turn(
         await hooks.emit({"type": "state", "state": "speaking"})
 
     spoken: list[str] = [prefix_text] if prefix_sent else []
+    groups: list[str] = []
     pending_clip: asyncio.Task[AudioClip | None] | None = None
-    try:
-        for index, sentence in enumerate(sentences):
-            if prefix_sent and index == 0:
-                # The first sentence was already synthesised and sent while the
-                # verifier and the rest of the draft were still running.
-                continue
+    if batched:
+        # One request per group. The reply text is on screen before the audio
+        # starts, so a slow hosted render never hides what was said.
+        groups = group_sentences(sentences, getattr(engine, "max_chars", 200))
+        for index, group in enumerate(groups):
             if control.cancelled:
                 break
-            if pending_clip is not None:
-                # The previous iteration started this render while it was
-                # sending the preceding clip. Await it in sentence order, which
-                # keeps audio ordered while hiding synthesis behind transport.
-                clip = await pending_clip
-                pending_clip = None
-            else:
-                clip = await engine.synthesise(sentence, session.persona)
+            clip = await engine.synthesise(group, session.persona)
             if clip is None:
-                # No speech engine this turn: the browser speaks, or the text stands alone.
-                timings.tts_engine = "none"
+                if audio_sentences == 0:
+                    timings.tts_engine = "none"
+                    # The client can fall back to its own voice for this reply.
+                    await hooks.emit({"type": "tts", "tts": "none"})
+                    await hooks.emit(
+                        {
+                            "type": "notice",
+                            "message": HOSTED_VOICE_UNAVAILABLE,
+                        }
+                    )
+                else:
+                    await hooks.emit(
+                        {
+                            "type": "notice",
+                            "message": HOSTED_VOICE_STOPPED,
+                        }
+                    )
                 break
             if control.cancelled:
                 break
-            # Start the next final sentence while this one is sent. No
-            # unverified text reaches this loop; the reply is already accepted.
-            next_index = index + 1
-            if next_index < len(sentences):
-                pending_clip = asyncio.create_task(
-                    engine.synthesise(sentences[next_index], session.persona)
-                )
-            await _send_caption(hooks, clip, {"index": index, "total": len(sentences)})
-            spoken.append(sentence)
+            await _send_caption(hooks, clip, {"index": index, "total": len(groups)})
+            spoken.append(group)
             audio_sentences += 1
             timings.audio_ms += clip.duration_ms
             if timings.first_audio_ms == 0:
                 timings.first_audio_ms = _elapsed(started)
                 timings.voice_to_voice_ms = _wall_elapsed(speech_end_ms, timings.first_audio_ms)
-                timings.tts_first_ms = timings.first_audio_ms - timings.draft_ms - timings.verify_ms
+                timings.tts_first_ms = (
+                    timings.first_audio_ms - timings.draft_ms - timings.verify_ms
+                )
             if timings.reply_first_audio_ms == 0:
-                timings.reply_first_audio_ms = _wall_elapsed(speech_end_ms, _elapsed(started))
-    finally:
-        if pending_clip is not None:
-            pending_clip.cancel()
-            with suppress(asyncio.CancelledError, Exception):
-                await pending_clip
+                timings.reply_first_audio_ms = _wall_elapsed(
+                    speech_end_ms, _elapsed(started)
+                )
+    else:
+        try:
+            for index, sentence in enumerate(sentences):
+                if prefix_sent and index == 0:
+                    # The first sentence was already synthesised and sent while the
+                    # verifier and the rest of the draft were still running.
+                    continue
+                if control.cancelled:
+                    break
+                if pending_clip is not None:
+                    # The previous iteration started this render while it was
+                    # sending the preceding clip. Await it in sentence order, which
+                    # keeps audio ordered while hiding synthesis behind transport.
+                    clip = await pending_clip
+                    pending_clip = None
+                else:
+                    clip = await engine.synthesise(sentence, session.persona)
+                if clip is None:
+                    # No speech engine this turn: the browser speaks, or the text stands alone.
+                    timings.tts_engine = "none"
+                    break
+                if control.cancelled:
+                    break
+                # Start the next final sentence while this one is sent. No
+                # unverified text reaches this loop; the reply is already accepted.
+                next_index = index + 1
+                if next_index < len(sentences):
+                    pending_clip = asyncio.create_task(
+                        engine.synthesise(sentences[next_index], session.persona)
+                    )
+                await _send_caption(hooks, clip, {"index": index, "total": len(sentences)})
+                spoken.append(sentence)
+                audio_sentences += 1
+                timings.audio_ms += clip.duration_ms
+                if timings.first_audio_ms == 0:
+                    timings.first_audio_ms = _elapsed(started)
+                    timings.voice_to_voice_ms = _wall_elapsed(speech_end_ms, timings.first_audio_ms)
+                    timings.tts_first_ms = (
+                        timings.first_audio_ms - timings.draft_ms - timings.verify_ms
+                    )
+                if timings.reply_first_audio_ms == 0:
+                    timings.reply_first_audio_ms = _wall_elapsed(speech_end_ms, _elapsed(started))
+        finally:
+            if pending_clip is not None:
+                pending_clip.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await pending_clip
 
     if prefix_sent and timings.reply_first_audio_ms and timings.tts_first_ms == 0:
         timings.tts_first_ms = max(
@@ -278,7 +333,8 @@ async def run_turn(
     timings.total_ms = _elapsed(started)
 
     if control.cancelled:
-        heard = _heard(sentences, spoken, control)
+        heard_units = groups if batched else sentences
+        heard = _heard(heard_units, spoken, control)
         content = f"{heard} {INTERRUPTED_MARK}".strip()
         timings.interrupted = True
         await hooks.emit(

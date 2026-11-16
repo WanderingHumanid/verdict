@@ -169,6 +169,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
   const connectedRef = useRef(false);
   const ttsRef = useRef(tts);
   const recoveryNoticeRef = useRef(false);
+  const lastReplyRef = useRef("");
   const roomRef = useRef<HTMLDialogElement | null>(null);
   const configRef = useRef({ topic, position, persona, difficulty, preferences, model, adaptiveTactics, replyLength, accessToken, history });
   configRef.current = { topic, position, persona, difficulty, preferences, model, adaptiveTactics, replyLength, accessToken, history };
@@ -369,6 +370,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           if (event.state === "listening") {
             setCaption("");
             setReply("");
+            lastReplyRef.current = "";
             // A delivered transcript may still be waiting for its last
             // sentence to be heard; do not drop the growing line early.
             if (!pendingFinalRef.current) setStreamed(null);
@@ -440,6 +442,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           break;
         case "reply":
           setReply(event.text);
+          lastReplyRef.current = event.text;
           recoveryNoticeRef.current = event.redirect_reason === "review";
           // Audio for the first sentence can arrive before this event. Keep that
           // line rather than replacing words the learner has already heard.
@@ -452,11 +455,17 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             const started = player.speak(
               parts,
               PERSONA_RATE[persona],
+              persona,
               (index) => {
                 setCaption(parts[index] ?? "");
                 markSentenceStarted(parts[index] ?? "");
               },
               () => setCaption(""),
+              (message) => {
+                setNotice(message);
+                turnAudioRef.current.captions = 0;
+                finalizePending();
+              },
             );
             if (!started) {
               turnAudioRef.current.captions = 0;
@@ -464,6 +473,37 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             } else {
               // The browser voice is this turn's audio: the transcript must
               // not run ahead of it either.
+              turnAudioRef.current.captions = Math.max(turnAudioRef.current.captions, parts.length);
+              turnAudioRef.current.audioMs = Math.max(
+                turnAudioRef.current.audioMs,
+                parts.reduce((total, part) => total + part.length * 65, 0),
+              );
+            }
+          }
+          break;
+        case "tts":
+          // The hosted voice failed mid-round. Fall back to the browser for
+          // this reply and every reply after it, rather than leaving silence.
+          ttsRef.current = event.tts;
+          setTts(event.tts);
+          if (event.tts === "none" && lastReplyRef.current && turnAudioRef.current.captions === 0) {
+            const parts = sentencesOf(lastReplyRef.current);
+            const started = player.speak(
+              parts,
+              PERSONA_RATE[persona],
+              persona,
+              (index) => {
+                setCaption(parts[index] ?? "");
+                markSentenceStarted(parts[index] ?? "");
+              },
+              () => setCaption(""),
+              (message) => {
+                setNotice(message);
+                turnAudioRef.current.captions = 0;
+                finalizePending();
+              },
+            );
+            if (started) {
               turnAudioRef.current.captions = Math.max(turnAudioRef.current.captions, parts.length);
               turnAudioRef.current.audioMs = Math.max(
                 turnAudioRef.current.audioMs,

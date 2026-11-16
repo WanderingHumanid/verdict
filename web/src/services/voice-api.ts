@@ -78,6 +78,7 @@ export type VoiceEvent =
     }
   | { type: "delivery"; signals: DeliverySignals }
   | VoiceDiagnostics
+  | { type: "tts"; tts: string }
   | { type: "notice"; message: string; reason?: string; stt?: { ms: number; words: number } }
   | { type: "error"; message: string; retry_after?: number; recoverable?: boolean }
   | { type: "pong" };

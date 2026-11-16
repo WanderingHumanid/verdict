@@ -25,6 +25,65 @@ const PREBUFFER_MS = 180;
 const PREBUFFER_CLIPS = 2;
 const START_LEAD_SEC = 0.03;
 
+/**
+ * Browser voices are not named consistently across Windows, macOS, Chrome and
+ * Edge. These hints pick the most natural English voice each persona can get,
+ * and prefer a different voice for each opponent when the platform has one.
+ */
+const PERSONA_VOICE_HINTS: Record<string, string[]> = {
+  strategist: ["guy", "ryan", "christopher", "alex", "daniel", "arthur", "male"],
+  skeptic: ["aria", "jenny", "ava", "samantha", "zira", "female"],
+  diplomat: ["sonia", "libby", "serena", "moira", "kate", "female"],
+  moderator: ["christopher", "guy", "alex", "male"],
+};
+const NOVELTY_VOICE =
+  /(espeak|festival|pico|compact|novelty|albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|superstar|trinoids|whisper|wobble|zarvox)/i;
+const NATURAL_VOICE = /(natural|neural|online|premium|enhanced)/i;
+
+function voiceScore(
+  voice: SpeechSynthesisVoice,
+  persona: string,
+  used: Set<string>,
+): number {
+  const name = voice.name.toLowerCase();
+  const lang = voice.lang.toLowerCase().replace("_", "-");
+  if (!lang.startsWith("en") || NOVELTY_VOICE.test(name)) return -1000;
+  let score = 0;
+  for (const hint of PERSONA_VOICE_HINTS[persona] ?? []) {
+    if (name.includes(hint)) score += 30;
+  }
+  if (NATURAL_VOICE.test(name)) score += 25;
+  if (name.includes("google")) score += 15;
+  if (!voice.localService) score += 12;
+  if (voice.default) score += 3;
+  if (persona === "diplomat" && lang.startsWith("en-gb")) score += 10;
+  if (persona !== "diplomat" && lang.startsWith("en-us")) score += 6;
+  // Keep the three opponents separable when the platform offers enough voices.
+  if (used.has(voice.name)) score -= 20;
+  return score;
+}
+
+function assignVoices(voices: SpeechSynthesisVoice[]): Record<string, SpeechSynthesisVoice> {
+  const assigned: Record<string, SpeechSynthesisVoice> = {};
+  const used = new Set<string>();
+  for (const persona of ["strategist", "skeptic", "diplomat", "moderator"]) {
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -1000;
+    for (const voice of voices) {
+      const score = voiceScore(voice, persona, used);
+      if (score > bestScore) {
+        best = voice;
+        bestScore = score;
+      }
+    }
+    if (best && bestScore > 0) {
+      assigned[persona] = best;
+      used.add(best.name);
+    }
+  }
+  return assigned;
+}
+
 export function useSpeechPlayer() {
   const contextRef = useRef<AudioContext | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -35,6 +94,8 @@ export function useSpeechPlayer() {
   const readyRef = useRef<ReadyClip[]>([]);
   const startTimerRef = useRef(0);
   const startTimersRef = useRef<number[]>([]);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const voiceByPersonaRef = useRef<Record<string, SpeechSynthesisVoice>>({});
   const [state, setState] = useState<PlayerState>({ playing: false, activeIndex: null, playedCaptions: 0 });
 
   const context = useCallback(() => {
@@ -79,6 +140,28 @@ export function useSpeechPlayer() {
   }, []);
 
   useEffect(() => () => clear(), [clear]);
+
+  // `getVoices()` is often empty on the first render. Load once now and again
+  // whenever the platform reports its voices, so a reply never races the list.
+  useEffect(() => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    const load = () => {
+      const voices = synth.getVoices();
+      if (voices.length === 0) return;
+      voicesRef.current = voices;
+      voiceByPersonaRef.current = assignVoices(voices);
+    };
+    load();
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", load);
+      return () => synth.removeEventListener("voiceschanged", load);
+    }
+    synth.onvoiceschanged = load;
+    return () => {
+      if (synth.onvoiceschanged === load) synth.onvoiceschanged = null;
+    };
+  }, []);
 
   const scheduleReady = useCallback(() => {
     const ctx = contextRef.current;
@@ -163,32 +246,113 @@ export function useSpeechPlayer() {
 
   /** The no-TTS path: the browser's own voice, at the persona's pace. */
   const speak = useCallback(
-    (sentences: string[], rate: number, onIndex?: (index: number) => void, onDone?: () => void) => {
-      if (!window.speechSynthesis || sentences.length === 0) return false;
+    (
+      sentences: string[],
+      rate: number,
+      persona: string,
+      onIndex?: (index: number) => void,
+      onDone?: () => void,
+      onUnavailable?: (message: string) => void,
+    ) => {
+      const synth = window.speechSynthesis;
+      if (!synth || sentences.length === 0 || typeof SpeechSynthesisUtterance === "undefined") {
+        return false;
+      }
       clear();
       const generation = generationRef.current;
-      sentences.forEach((sentence, index) => {
-        const utterance = new SpeechSynthesisUtterance(sentence);
-        utterance.rate = rate;
-        utterance.pitch = 1;
-        utterance.onstart = () => {
-          if (generation !== generationRef.current) return;
-          playedRef.current = Math.max(playedRef.current, index + 1);
-          onIndex?.(index);
-          setState((current) => ({ ...current, playing: true, activeIndex: index, playedCaptions: playedRef.current }));
-        };
-        utterance.onend = () => {
-          if (generation !== generationRef.current || index !== sentences.length - 1) return;
+
+      const start = (voices: SpeechSynthesisVoice[]) => {
+        if (generation !== generationRef.current) return;
+        const chosen =
+          voiceByPersonaRef.current[persona] ?? assignVoices(voices)[persona] ?? null;
+        let done = false;
+        let failed = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
           setState((current) => ({ ...current, playing: false, activeIndex: null }));
           onDone?.();
         };
-        utterance.onerror = () => {
-          if (generation !== generationRef.current || index !== sentences.length - 1) return;
-          setState((current) => ({ ...current, playing: false, activeIndex: null }));
-        };
-        window.speechSynthesis.speak(utterance);
-      });
-      setState({ playing: true, activeIndex: 0, playedCaptions: playedRef.current });
+
+        setState((current) => ({
+          ...current,
+          playing: true,
+          activeIndex: null,
+          playedCaptions: playedRef.current,
+        }));
+
+        // Calling cancel() and speak() in the same task is the long-standing
+        // Chrome bug that leaves the queue silent. Resume, yield one frame, then
+        // queue; clear() has already cancelled the previous reply.
+        synth.resume();
+        window.setTimeout(() => {
+          if (generation !== generationRef.current) return;
+          synth.resume();
+          sentences.forEach((sentence, index) => {
+            const utterance = new SpeechSynthesisUtterance(sentence);
+            utterance.rate = rate;
+            utterance.pitch = 1;
+            utterance.volume = 1;
+            utterance.voice = chosen;
+            utterance.lang = chosen?.lang ?? "en-US";
+            utterance.onstart = () => {
+              if (generation !== generationRef.current) return;
+              playedRef.current = Math.max(playedRef.current, index + 1);
+              onIndex?.(index);
+              setState((current) => ({
+                ...current,
+                playing: true,
+                activeIndex: index,
+                playedCaptions: playedRef.current,
+              }));
+            };
+            utterance.onend = () => {
+              if (generation !== generationRef.current) return;
+              if (index === sentences.length - 1) finish();
+            };
+            utterance.onerror = (event) => {
+              if (generation !== generationRef.current) return;
+              if (event.error === "interrupted" || event.error === "canceled") return;
+              if (failed) return;
+              failed = true;
+              finish();
+              onUnavailable?.(
+                event.error === "not-allowed"
+                  ? "The browser blocked speech. Tap the microphone once, then try again."
+                  : "The browser's voice could not speak this reply.",
+              );
+            };
+            synth.speak(utterance);
+          });
+        }, 40);
+      };
+
+      if (voicesRef.current.length > 0) {
+        start(voicesRef.current);
+        return true;
+      }
+      // Some platforms populate the voice list only after the first call. Give
+      // them a moment, then say plainly when there is no voice to use.
+      const immediate = synth.getVoices();
+      if (immediate.length > 0) {
+        voicesRef.current = immediate;
+        voiceByPersonaRef.current = assignVoices(immediate);
+        start(immediate);
+        return true;
+      }
+      window.setTimeout(() => {
+        if (generation !== generationRef.current) return;
+        const loaded = synth.getVoices();
+        if (loaded.length === 0) {
+          onUnavailable?.(
+            "This browser has no speech voices installed. Read the opponent's reply in the exchange.",
+          );
+          return;
+        }
+        voicesRef.current = loaded;
+        voiceByPersonaRef.current = assignVoices(loaded);
+        start(loaded);
+      }, 800);
       return true;
     },
     [clear],

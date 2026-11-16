@@ -33,7 +33,7 @@ from .pipeline import TurnControl, TurnHooks, run_turn
 from .recognition import check_utterance
 from .session import VoiceSession
 from .stt import transcribe_utterance
-from .tts import VOICES, AudioClip, SpeechEngine, build_engine
+from .tts import AudioClip, SpeechEngine, build_engine, persona_voice_descriptions
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -102,9 +102,7 @@ class VoiceConnection:
             {
                 "type": "ready",
                 "tts": self.engine.label if self.engine.available else "none",
-                "persona_voices": {
-                    key: profile.description for key, profile in VOICES.items()
-                },
+                "persona_voices": persona_voice_descriptions(self.engine),
                 "recognition": "faster-whisper",
                 "turn_end_ms": int(os.getenv("VOICE_TURN_END_MS", "1100")),
             }

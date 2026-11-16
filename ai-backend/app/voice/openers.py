@@ -40,6 +40,11 @@ class OpenerCache:
             if self._warmed or not self._engine.available:
                 self._warmed = True
                 return
+            if getattr(self._engine, "batch", False):
+                # A batched engine spends hosted requests on every turn. Warming
+                # every opener would consume a day's free TTS allowance on boot.
+                self._warmed = True
+                return
             rendered: dict[str, list[AudioClip]] = {}
             for persona, lines in OPENER_LINES.items():
                 clips = []
@@ -58,6 +63,8 @@ class OpenerCache:
                 logger.info("No opener clips were rendered; voice turns start with the reply.")
 
     async def take(self, persona: str) -> AudioClip | None:
+        if getattr(self._engine, "batch", False):
+            return None
         clips = self._clips.get(persona) or []
         if not clips:
             return None
