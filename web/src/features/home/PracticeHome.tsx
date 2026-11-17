@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, ArrowUpRight, LockKeyhole, Settings2 } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { ArrowRight, ArrowUpRight, BookOpenText, LockKeyhole, Scale, Settings2, Swords } from "lucide-react";
+import { motion, useReducedMotion, useScroll, useSpring } from "framer-motion";
 import { difficultyFor, personaFor, personas } from "../debate-catalog";
+import { OpponentEmblem } from "../../components/OpponentEmblem";
 import { listDebateRecords, type DebateRecord } from "../../services/debate-records";
 import { cacheLearningPlan, clearCachedLearningPlan, listLearningPlans, readCachedLearningPlan, type StoredPlan } from "../../services/plan-records";
 import { buildRecommendation, emptyPrefs, firstPracticeCue, goalLine, hasAnswers, loadPrefs, purposeLine } from "../../services/learner-prefs";
@@ -45,6 +47,58 @@ export function PracticeHeader({
   );
 }
 
+// The opening rebuttals the Skeptic cycles through on the practice-copy card.
+// Written as the opponent's voice; deterministic and local, never generated.
+const SKEPTIC_LINES = [
+  "Verification trades one harm for another. Who checks the checkers?",
+  "Anonymity shields bad actors. It also shields the honest ones.",
+  "Show me the proof that forced identity reduces harm, not just shifts it.",
+];
+
+const TICKER_MOTIONS = [
+  "Should schools ban phones during lessons?",
+  "Do grades measure what matters?",
+  "Should the voting age be lowered to sixteen?",
+  "Should cities ban cars from their centres?",
+  "Should school days start later for teenagers?",
+  "Should museums return looted artefacts?",
+  "Should voting be compulsory?",
+  "Is space exploration worth the money?",
+];
+
+const METHOD_STEPS = [
+  { icon: BookOpenText, title: "Set the scene", body: "Choose a motion, your side, an opponent style and the pace of the round." },
+  { icon: Swords, title: "Make your case", body: "Argue in your own words. The opponent responds to your points and follows up on weak spots." },
+  { icon: Scale, title: "Learn from the round", body: "Review five argument criteria, test counterpoints, and get a focused next step for practice." },
+];
+
+function useSkepticRebuttal(reduced: boolean) {
+  const [lineIndex, setLineIndex] = useState(0);
+  const [charCount, setCharCount] = useState(0);
+
+  useEffect(() => {
+    if (reduced) {
+      setLineIndex(0);
+      setCharCount(SKEPTIC_LINES[0].length);
+      return;
+    }
+    const line = SKEPTIC_LINES[lineIndex];
+    if (charCount < line.length) {
+      // Variable cadence reads like thinking, not like a progress bar.
+      const id = window.setTimeout(() => setCharCount((count) => count + 1), 22 + Math.random() * 40);
+      return () => window.clearTimeout(id);
+    }
+    const id = window.setTimeout(() => {
+      setLineIndex((index) => (index + 1) % SKEPTIC_LINES.length);
+      setCharCount(0);
+    }, 2800);
+    return () => window.clearTimeout(id);
+  }, [charCount, lineIndex, reduced]);
+
+  const line = SKEPTIC_LINES[reduced ? 0 : lineIndex];
+  return reduced ? line : line.slice(0, charCount);
+}
+
 export function PublicWelcome({
   onSignIn,
   onRegister,
@@ -56,10 +110,64 @@ export function PublicWelcome({
   onStart: () => void;
   accountAvailable: boolean;
 }) {
+  const reducedMotion = useReducedMotion() ?? false;
+  const rebuttal = useSkepticRebuttal(reducedMotion);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLElement>(null);
+  const spotFrame = useRef(0);
+  const { scrollYProgress } = useScroll();
+  const progressScale = useSpring(scrollYProgress, { stiffness: 130, damping: 26, mass: 0.4 });
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const targets = root.querySelectorAll<HTMLElement>("[data-reveal]");
+    if (!("IntersectionObserver" in window)) {
+      targets.forEach((target) => target.classList.add("is-in"));
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-in");
+          observer.unobserve(entry.target);
+        }
+      }
+    }, { threshold: 0.16, rootMargin: "0px 0px -10% 0px" });
+    targets.forEach((target) => observer.observe(target));
+    return () => observer.disconnect();
+  }, []);
+
+  // The stage follow-spot drifts toward the pointer. rAF-throttled and off for
+  // touch and reduced-motion visitors.
+  const trackSpot = (event: ReactPointerEvent<HTMLElement>) => {
+    if (reducedMotion || event.pointerType !== "mouse") return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const clientX = event.clientX;
+    const clientY = event.clientY;
+    cancelAnimationFrame(spotFrame.current);
+    spotFrame.current = requestAnimationFrame(() => {
+      const rect = stage.getBoundingClientRect();
+      stage.style.setProperty("--spot-x", `${(clientX - rect.left).toFixed(0)}px`);
+      stage.style.setProperty("--spot-y", `${(clientY - rect.top).toFixed(0)}px`);
+    });
+  };
+  useEffect(() => () => cancelAnimationFrame(spotFrame.current), []);
+
+  const trackSpotlight = (event: ReactPointerEvent<HTMLLIElement>) => {
+    if (reducedMotion) return;
+    const card = event.currentTarget;
+    const rect = card.getBoundingClientRect();
+    card.style.setProperty("--spot-x", `${event.clientX - rect.left}px`);
+    card.style.setProperty("--spot-y", `${event.clientY - rect.top}px`);
+  };
+
   return (
-    <div className="public-welcome">
+    <div className="public-welcome" ref={rootRef}>
+      {!reducedMotion && <motion.div className="welcome-progress" style={{ scaleX: progressScale }} aria-hidden="true" />}
       <header className="welcome-header">
-        <a className="welcome-brand" href="#/" aria-label="Verdict home">Verdict<span>.</span></a>
+        <a className="welcome-brand" href="#/" aria-label="Verdict home">Verdict<span aria-hidden="true">.</span></a>
         <nav className="welcome-links" aria-label="What Verdict is">
           <a href="#how-it-works">The format</a>
           <a href="#opponents">Opponents</a>
@@ -71,50 +179,94 @@ export function PublicWelcome({
       </header>
 
       <main>
-        <section className="welcome-hero" aria-labelledby="welcome-title">
-          <div className="welcome-copy">
-            <p className="welcome-kicker"><span /> A private room to practise in public</p>
-            <h1 id="welcome-title">Make your case.<br /><em>Leave it stronger.</em></h1>
-            <p className="welcome-lede">Verdict is a debate and presentation coach. Take a side, face a live AI opponent, then get a clear review of your arguments and what to work on next.</p>
-            <div className="welcome-actions">
-              <button className="welcome-primary" type="button" onClick={onStart}>Start your first rehearsal <ArrowRight size={18} aria-hidden="true" /></button>
-              <button className="welcome-secondary" type="button" onClick={onSignIn}>I already have an account</button>
+        <section className="welcome-hero" aria-labelledby="welcome-title" ref={stageRef} onPointerMove={trackSpot}>
+          <div className="practice-spread">
+            <div className="spread-page spread-invitation">
+              <h1 id="welcome-title">
+                <span className="welcome-line"><span className="welcome-line-inner">Make your case.</span></span>
+                <span className="welcome-line"><span className="welcome-line-inner welcome-line-accent">Leave it stronger.</span></span>
+              </h1>
+              <p className="welcome-lede">Verdict is a debate and presentation coach. Take a side, face a live AI opponent, then get a clear review of your arguments and what to work on next.</p>
+              <div className="welcome-actions">
+                <button className="welcome-primary" type="button" onClick={onStart}>Start your first rehearsal <ArrowRight size={18} aria-hidden="true" /></button>
+                <button className="welcome-secondary" type="button" onClick={onSignIn}>I already have an account</button>
+              </div>
+              <p className="welcome-account-note"><LockKeyhole size={14} aria-hidden="true" /> Sign in to keep your debates, reviews and progress together.</p>
+              {!accountAvailable && <p className="welcome-unavailable" role="status">Account access is not configured on this site yet.</p>}
             </div>
-            <p className="welcome-account-note"><LockKeyhole size={14} aria-hidden="true" /> Sign in to keep your debates, reviews and progress together.</p>
-            {!accountAvailable && <p className="welcome-unavailable" role="status">Account access is not configured on this site yet.</p>}
-          </div>
 
-          <aside className="welcome-case" aria-label="Example debate setup">
-            <div className="welcome-case-head"><span>VERDICT / PRACTICE COPY</span><span>ROUND 01</span></div>
-            <div className="welcome-case-motion"><span>THE MOTION</span><h2>Should social platforms verify every user?</h2></div>
-            <div className="welcome-case-match">
-              <div><span>YOUR SIDE</span><b>For</b></div>
-              <div><span>ACROSS THE TABLE</span><b>The Skeptic</b></div>
+            <div className="spread-fold" aria-hidden="true"><span className="spread-brad" /><span className="spread-brad" /></div>
+
+            <aside className="spread-page spread-round" aria-label="Example debate setup">
+              <div className="round-file"><span>The Practice Copy</span><span>Round 01</span></div>
+              <div className="round-motion">
+                <span>The motion</span>
+                <h2>Should social platforms verify every user?</h2>
+              </div>
+              <div className="round-match">
+                <div><span>Your side</span><b>For</b></div>
+                <div><span>Across the table</span><b className="round-match-skeptic"><span className="round-match-emblem" aria-hidden="true"><OpponentEmblem persona="skeptic" label="The Skeptic emblem" /></span>The Skeptic</b></div>
+              </div>
+              <div className="round-live">
+                <div className="round-live-head"><span>The Skeptic</span><span className="round-live-flag"><i aria-hidden="true" />Live</span></div>
+                <p className="round-live-line" aria-hidden="true">{rebuttal}<span className="welcome-caret" /></p>
+                <p className="visually-hidden">Example of the opponent pushing back: the Skeptic tests the assumption hiding between your points.</p>
+              </div>
+            </aside>
+
+            <div className="spread-foot">
+              <span className="spread-foot-cue"><i aria-hidden="true" /> Choose your position. Make your opening case.</span>
+              <span className="spread-foot-brand">Verdict<i aria-hidden="true">.</i></span>
             </div>
-            <div className="welcome-case-foot"><i /> Choose your position. Make your opening case.</div>
-          </aside>
+          </div>
         </section>
 
+        <div className="welcome-ticker" aria-hidden="true">
+          <span className="welcome-ticker-label">The Motion Bank</span>
+          <div className="welcome-ticker-viewport">
+            <div className="welcome-ticker-track">
+              {[...TICKER_MOTIONS, ...TICKER_MOTIONS].map((motion, index) => (
+                <span className="welcome-ticker-item" key={index}>{motion}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+
         <section className="welcome-method" id="how-it-works" aria-labelledby="welcome-method-title">
-          <div className="welcome-section-heading">
-            <p className="welcome-kicker">THE REHEARSAL</p>
+          <div className="welcome-section-heading" data-reveal>
             <h2 id="welcome-method-title">Three moves.<br /><em>One better argument.</em></h2>
           </div>
           <ol>
-            <li><span>01</span><h3>Set the scene</h3><p>Choose a motion, your side, an opponent style and the pace of the round.</p></li>
-            <li><span>02</span><h3>Make your case</h3><p>Argue in your own words. The opponent responds to your points and follows up on weak spots.</p></li>
-            <li><span>03</span><h3>Learn from the round</h3><p>Review five argument criteria, test counterpoints, and get a focused next step for practice.</p></li>
+            {METHOD_STEPS.map((step, index) => (
+              <li key={step.title} data-reveal style={{ "--reveal-delay": `${index * 110}ms` } as CSSProperties}>
+                <div className="welcome-method-top">
+                  <span className="welcome-method-index">0{index + 1}</span>
+                  <step.icon size={22} strokeWidth={1.6} aria-hidden="true" />
+                </div>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </li>
+            ))}
           </ol>
         </section>
 
         <section className="welcome-opponents" id="opponents" aria-labelledby="welcome-opponents-title">
-          <div className="welcome-section-heading">
-            <p className="welcome-kicker">THE OPPONENTS</p>
+          <div className="welcome-section-heading" data-reveal>
             <h2 id="welcome-opponents-title">Three ways<br /><em>to push back.</em></h2>
           </div>
           <ul>
-            {personas.map((person) => (
-              <li key={person.key}>
+            {personas.map((person, index) => (
+              <li
+                key={person.key}
+                className="opponent-card"
+                data-reveal
+                style={{ "--reveal-delay": `${index * 110}ms` } as CSSProperties}
+                onPointerMove={trackSpotlight}
+              >
+                <div className="opponent-card-top">
+                  <OpponentEmblem persona={person.key} label={`${person.name} emblem`} />
+                  <span className="opponent-style">{person.style}</span>
+                </div>
                 <b>{person.name}</b>
                 <em>{person.title}</em>
                 <p>{person.line}</p>
@@ -124,8 +276,12 @@ export function PublicWelcome({
         </section>
 
         <section className="welcome-benefits" aria-label="Why practise with Verdict">
-          <p>Low-pressure repetition for the moments that matter: class debates, presentations, interviews and hard conversations.</p>
-          <button className="welcome-bottom-cta" type="button" onClick={onRegister}>Create your account <ArrowRight size={18} aria-hidden="true" /></button>
+          <div className="welcome-benefits-inner" data-reveal>
+            <div className="welcome-benefits-copy">
+              <p>Low-pressure repetition for the moments that matter: class debates, presentations, interviews and hard conversations.</p>
+            </div>
+            <button className="welcome-bottom-cta" type="button" onClick={onRegister}>Create your account <ArrowRight size={18} aria-hidden="true" /></button>
+          </div>
         </section>
       </main>
     </div>
