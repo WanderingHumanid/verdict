@@ -39,6 +39,7 @@ import type { SessionDigest } from "./services/plan-api";
 import { addBankTopic, listBankTopics, type BankTopic } from "./services/topics";
 import { loadProfile } from "./services/profiles";
 import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, normalizeApplicationSettings, type ApplicationSettings } from "./services/app-settings";
+import { loadLocalModels } from "./services/local-models";
 import { difficultyFor, difficultyOptions, personaFor, personas, starterTopics, type DifficultyKey, type PersonaKey } from "./features/debate-catalog";
 import { buildRecommendation, emptyPrefs, hydratePrefs, isOnboardingDone, loadPrefs, mergedMotionTitles, preferencesFor } from "./services/learner-prefs";
 import type { OnboardingResult } from "./features/onboarding/OnboardingFlow";
@@ -542,6 +543,10 @@ export default function App() {
   const [planUpdateStatus, setPlanUpdateStatus] = useState<"idle" | "updating" | "updated" | "failed">("idle");
   const [planUpdateError, setPlanUpdateError] = useState("");
   const [deliveryResult, setDeliveryResult] = useState<PresentationResult | null>(null);
+  // The standalone Delivery Room holds a take (recorded, uploaded or already
+  // reviewed). From then on the only offered next step is another take — not
+  // the arena or the home page.
+  const [deliveryRoomHasTake, setDeliveryRoomHasTake] = useState(false);
   const [deliveryLoading, setDeliveryLoading] = useState(false);
   const [deliveryError, setDeliveryError] = useState("");
   const [judge, setJudge] = useState<JudgeVerdict | null>(null);
@@ -929,6 +934,21 @@ export default function App() {
       setModelStatus(status);
     });
   }, [appSettings.model, authLoading, prefsReady, session?.access_token, user]);
+
+  // The stored model may no longer be pulled on this machine (a new laptop, a
+  // reset Ollama store). Ask the API what it has and move to its default
+  // rather than leaving every room stuck on a model that cannot answer.
+  useEffect(() => {
+    if (authLoading || !user || !prefsReady) return;
+    let active = true;
+    void loadLocalModels().then((status) => {
+      if (!active || !status.local || status.models.length === 0) return;
+      if (status.models.some((model) => model.id === appSettings.model)) return;
+      if (!status.models.some((model) => model.id === status.defaultModel)) return;
+      updateApplicationSettings({ ...appSettings, model: status.defaultModel });
+    });
+    return () => { active = false; };
+  }, [appSettings.model, authLoading, prefsReady, user]);
 
   // The clock measures the learner's speaking time, so drafting time is not charged.
   useEffect(() => {
@@ -2287,14 +2307,23 @@ export default function App() {
     else openAuth("sign-in", "account");
   }
 
-  function openSettings() {
-    if (user) setView("settings");
-    else openAuth("sign-in", "settings");
+  function openSettings(section?: string) {
+    if (!user) {
+      openAuth("sign-in", "settings");
+      return;
+    }
+    if (section) window.location.hash = `#${section}`;
+    setView("settings");
   }
 
   function openDeliveryPractice() {
-    if (user) setView("present");
-    else openAuth("sign-up", "present");
+    if (!user) {
+      openAuth("sign-up", "present");
+      return;
+    }
+    // A delivery room visit starts fresh: the room is about one take at a time.
+    setDeliveryRoomHasTake(false);
+    setView("present");
   }
 
   async function handleSignOut() {
@@ -2601,6 +2630,7 @@ export default function App() {
                     theme={theme}
                     initialSection={accountStartSection === "plan" ? "plan" : accountStartSection === "archive" ? "archive" : "progress"}
                     onApplicationSettingsChange={updateApplicationSettings}
+                    onOpenSettings={openSettings}
                   />
                 )}
             </Suspense>
@@ -3417,12 +3447,21 @@ export default function App() {
               <h1>Steady the<br /><span>next take.</span></h1>
               <p className="verdict-summary">Record or upload without a debate. Review pace, pauses, and tutor drills with timestamps. Audio is discarded after review.</p>
               <Suspense fallback={<div className="inline-notice" role="status">Loading delivery room…</div>}>
-                <PresentationRoom model={appSettings.model} />
+                <PresentationRoom
+                  model={appSettings.model}
+                  onTake={(take) => { if (take) setDeliveryRoomHasTake(true); }}
+                  onResult={(next) => { if (next) setDeliveryRoomHasTake(true); }}
+                />
               </Suspense>
-              <div className="verdict-actions">
-                <button className="button button-dark" onClick={openPracticeDebate}>Start a debate <ArrowRight size={16} /></button>
-                <button className="button button-light" onClick={returnHome}>Back home</button>
-              </div>
+              {/* After a take the room offers one next step only: another take.
+                  The retake control lives in the result panel; sending the
+                  learner to the arena or home from here is not an option. */}
+              {!deliveryRoomHasTake && (
+                <div className="verdict-actions">
+                  <button className="button button-dark" onClick={openPracticeDebate}>Start a debate <ArrowRight size={16} /></button>
+                  <button className="button button-light" onClick={returnHome}>Back home</button>
+                </div>
+              )}
             </section>
             <div className="verdict-footer"><span>VERDICT / DELIVERY ROOM</span><span>AI PRACTICE ROOM</span></div>
           </motion.main>

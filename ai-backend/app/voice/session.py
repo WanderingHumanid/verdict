@@ -7,7 +7,7 @@ indistinguishable from a typed one by the time it reaches the guard.
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..local_models import LOCAL_MODELS
+from ..local_models import is_local_model
 
 MAX_SESSION_TURNS = 200
 # The delivery cue is available on every third learner turn, at most.
@@ -108,7 +108,7 @@ class VoiceSession:
         if payload.get("reply_length") in REPLY_LENGTHS:
             self.reply_length = str(payload["reply_length"])
         model = payload.get("model")
-        if model in LOCAL_MODELS:
+        if is_local_model(model):
             self.model = model
         if isinstance(payload.get("memory"), list):
             self.memory = [item for item in payload["memory"] if isinstance(item, dict)][:12]

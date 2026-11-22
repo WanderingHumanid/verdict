@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bot, Check, ChevronDown, ChevronUp, Cpu, Download, History, LoaderCircle, MessageSquareText, Printer, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bot, Check, ChevronDown, ChevronUp, Cpu, Download, History, KeyRound, LoaderCircle, MessageSquareText, Printer, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { EmptyCueArt } from "../../components/CueArt";
 import { MarkdownText } from "../../components/Markdown";
 import { deleteDebateRecord, listDebateRecords, loadDebateAnalysisEntry, loadDebateRecord, loadDebateVerdict, loadDebateVerdictScores, type DebateRecord, type DebateRecordTurn, type VerdictScore } from "../../services/debate-records";
@@ -10,7 +10,9 @@ import { requestPlan } from "../../services/plan-api";
 import { completePlanDrill, listLearningPlans, listPlanDrillCompletions, loadSessionDigests, saveLearningPlan, uncompletePlanDrill, type StoredPlan } from "../../services/plan-records";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
 import { emptyProfile, loadProfile, saveProfile, type LearnerProfile } from "../../services/profiles";
-import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, LOCAL_MODEL_OPTIONS, normalizeApplicationSettings, type ApplicationSettings } from "../../services/app-settings";
+import { PENDING_SETTINGS_KEY, cacheApplicationSettings, loadApplicationSettings, normalizeApplicationSettings, type ApplicationSettings } from "../../services/app-settings";
+import { formatModelSize, loadLocalModels, type LocalModelsStatus } from "../../services/local-models";
+import { isByokReady, loadByok } from "../../services/byok";
 import type { ThemePreference } from "../../services/app-settings";
 import { currentStreak, localDayKey, oneDecimal, weightedScore } from "../../utils/practice";
 import { difficultyFor, personaFor, personas } from "../debate-catalog";
@@ -169,12 +171,14 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, onSignOut, focusRecordId, onFocusConsumed, theme = "classic", initialSection = "progress", onApplicationSettingsChange }: {
+export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, onSignOut, onOpenSettings, focusRecordId, onFocusConsumed, theme = "classic", initialSection = "progress", onApplicationSettingsChange }: {
   onStart: () => void;
   onDelivery: () => void;
   onContinue: (session: DebateRecord, turns: DebateRecordTurn[]) => void;
   onViewVerdict: (session: DebateRecord, turns: DebateRecordTurn[], analysis: AnalysisReport | null, verdict: JudgeVerdict | null, delivery: PresentationResult | null) => void;
   onSignOut: () => Promise<void>;
+  /** Open the main Settings screen, optionally at a section such as `settings-byok`. */
+  onOpenSettings?: (section?: string) => void;
   focusRecordId?: string | null;
   onFocusConsumed?: () => void;
   theme?: ThemePreference;
@@ -199,6 +203,12 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [appSettingsReady, setAppSettingsReady] = useState(!user);
   const [savingAppSettings, setSavingAppSettings] = useState(false);
   const [appSettingsNotice, setAppSettingsNotice] = useState("");
+  // The API decides whether this machine can run local Ollama models. A
+  // deployed API says no, so this screen offers the API-key path instead of a
+  // model picker that cannot take effect.
+  const [localModels, setLocalModels] = useState<LocalModelsStatus | null>(null);
+  const showLocalModels = localModels?.local === true;
+  const byok = useMemo(() => loadByok(), []);
   const [layaStatus, setLayaStatus] = useState<"checking" | "available" | "unavailable" | "unknown">("checking");
   const [prefs, setPrefs] = useState<LearnerPrefs>(() => (user ? loadPrefs(user.id) : emptyPrefs()));
   // The learner space opens on progress: the first useful thing to see is
@@ -382,8 +392,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
         if (active) setLayaStatus(capabilities.laya_available ? "available" : "unavailable");
       })
       .catch(() => { if (active) setLayaStatus("unknown"); });
+    void loadLocalModels().then((status) => { if (active) setLocalModels(status); });
     return () => { active = false; };
-  }, [tab]);
+  }, [tab, loading]);
 
   function handleTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -1262,31 +1273,68 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
           </div>
 
           <div className="app-settings-list">
-            <div className="app-setting-row app-setting-length">
-              <div className="app-setting-copy">
-                <span className="app-setting-icon"><Cpu size={17} /></span>
-                <div>
-                  <h3>Local model</h3>
-                  <p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching on this machine.</p>
-                  <p className="app-setting-status">Pull both models once with <code>ollama pull</code>; switching takes effect on the next request and warms the new model immediately.</p>
+            {localModels === null ? (
+              <div className="app-setting-row">
+                <div className="app-setting-copy">
+                  <span className="app-setting-icon"><Cpu size={17} /></span>
+                  <div>
+                    <h3>Model</h3>
+                    <p className="app-setting-status" role="status">Checking which models this machine can run…</p>
+                  </div>
                 </div>
               </div>
-              <div className="app-length-options app-model-options" role="radiogroup" aria-label="Local model">
-                {LOCAL_MODEL_OPTIONS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    disabled={!appSettingsReady}
-                    aria-checked={appSettings.model === option.id}
-                    className={appSettings.model === option.id ? "selected" : ""}
-                    onClick={() => updateAppSettings({ model: option.id })}
-                  >
-                    <b>{option.name}</b><small>{option.detail}</small>
-                  </button>
-                ))}
+            ) : showLocalModels ? (
+              <div className="app-setting-row app-setting-length">
+                <div className="app-setting-copy">
+                  <span className="app-setting-icon"><Cpu size={17} /></span>
+                  <div>
+                    <h3>Local model</h3>
+                    <p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching on this machine.</p>
+                    <p className="app-setting-status" role="status">
+                      {localModels.models.length > 0
+                        ? "Every model pulled into Ollama appears here. Switching takes effect on the next request and warms the new model immediately."
+                        : (localModels.hint || "No local models found yet. Start Ollama and pull one, then reopen this tab.")}
+                    </p>
+                  </div>
+                </div>
+                {localModels.models.length > 0 && (
+                  <div className="app-length-options app-model-options" role="radiogroup" aria-label="Local model">
+                    {localModels.models.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        disabled={!appSettingsReady}
+                        aria-checked={appSettings.model === option.id}
+                        className={appSettings.model === option.id ? "selected" : ""}
+                        onClick={() => updateAppSettings({ model: option.id })}
+                      >
+                        <b>{option.label}</b>
+                        <small>{[option.parameterSize, formatModelSize(option.sizeBytes)].filter(Boolean).join(" · ") || option.id}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
+            ) : (
+              <div className="app-setting-row">
+                <div className="app-setting-copy">
+                  <span className="app-setting-icon"><KeyRound size={17} /></span>
+                  <div>
+                    <h3>Your own API key</h3>
+                    <p>This deployment answers with hosted models, so local Ollama models are not available here. Add your Groq or OpenAI key — or any OpenAI-compatible endpoint — and every turn, review, delivery session and plan runs through it.</p>
+                    <p className="app-setting-status" role="status">
+                      {isByokReady(byok)
+                        ? `A key is saved in this browser${byok.model ? ` for ${byok.model}` : ""} and is used for your requests.`
+                        : "No key is saved on this device yet. You can still practise on the deployment's model."}
+                    </p>
+                  </div>
+                </div>
+                <button className="button button-dark" type="button" onClick={() => onOpenSettings?.("settings-byok")}>
+                  <KeyRound size={15} /> Open API key settings
+                </button>
+              </div>
+            )}
 
             <div className="app-setting-row">
               <div className="app-setting-copy">

@@ -43,8 +43,11 @@ services:
       # Point at http://host.docker.internal:11434 to reuse a host Ollama (docker compose up api web).
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
-      # Optional hosted provider; the API uses it when LLM_PROVIDER=openai or a key is set.
+      # Optional hosted provider. Auto is local-first: the bundled Ollama wins
+      # while it answers with a model; the key is the fallback. Set
+      # LLM_PROVIDER=openai to force the hosted endpoint.
       LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      LLM_LOCAL_FIRST: ${LLM_LOCAL_FIRST:-1}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       OPENAI_JSON_MODE: ${OPENAI_JSON_MODE:-json_schema}

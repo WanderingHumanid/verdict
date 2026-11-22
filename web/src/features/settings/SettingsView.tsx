@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Cpu, Download, LoaderCircle, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { buildArchiveCsv, deleteAccount, deleteAllPracticeData, downloadCsvFile } from "../../services/account-data";
-import { cacheApplicationSettings, isLocalSetup, LOCAL_MODEL_OPTIONS, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
+import { cacheApplicationSettings, DEFAULT_LOCAL_MODEL, type ApplicationSettings, type ThemePreference } from "../../services/app-settings";
+import { formatModelSize, loadLocalModels, type LocalModelsStatus } from "../../services/local-models";
 import { BYOK_PRESETS, clearByok, loadByok, saveByok, testByok, type ByokConfig, type ByokProvider } from "../../services/byok";
 import { emptyProfile, loadProfile, saveProfile, saveProfileAppSettings, type LearnerProfile } from "../../services/profiles";
 import {
@@ -70,7 +71,11 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
   const [dangerConfirm, setDangerConfirm] = useState<"practice" | "account" | null>(null);
   const [notice, setNotice] = useState("");
   const [dataNotice, setDataNotice] = useState("");
-  const localSetup = isLocalSetup();
+  const [localModels, setLocalModels] = useState<LocalModelsStatus | null>(null);
+  // The API decides whether local models can run here: a deployed API reports
+  // `local: false` even when the page is served from a development proxy.
+  const showLocalModels = localModels?.local === true;
+  const selectedModelInstalled = localModels?.models.some((option) => option.id === settings.model) ?? false;
   const [byok, setByok] = useState<ByokConfig>(() => loadByok());
   const [byokTest, setByokTest] = useState<{ state: "idle" | "testing" | "ok" | "error"; message: string }>({ state: "idle", message: "" });
 
@@ -78,6 +83,14 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
     () => buildRecommendation(profile.experience, prefs),
     [profile.experience, prefs],
   );
+
+  useEffect(() => {
+    let active = true;
+    void loadLocalModels().then((status) => {
+      if (active) setLocalModels(status);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!dangerConfirm) return;
@@ -334,7 +347,7 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
           <a href="#settings-profile">Profile</a>
           <a href="#settings-practice">Your practice</a>
           <a href="#settings-coach">Debate coach</a>
-          {localSetup ? <a href="#settings-model">Local model</a> : null}
+          {showLocalModels ? <a href="#settings-model">Local model</a> : null}
           <a href="#settings-byok">Your API key</a>
           <a href="#settings-appearance">Appearance</a>
           <a href="#settings-security">Account security</a>
@@ -436,35 +449,50 @@ export function SettingsView({ settings, onChange, onSignOut }: SettingsViewProp
             </div>
           </section>
 
-          {localSetup && (
+          {showLocalModels && (
           <section className="settings-section" id="settings-model" aria-labelledby="model-settings-title">
             <div className="settings-section-heading">
-              <div><h2 id="model-settings-title">Local model</h2><p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching. It runs on this machine.</p></div>
+              <div><h2 id="model-settings-title">Local model</h2><p>Choose which Ollama model answers debate turns, reviews, plans, and delivery coaching. Every model pulled into Ollama on this machine appears here.</p></div>
             </div>
-            <div className="model-options" role="radiogroup" aria-label="Local model">
-              {LOCAL_MODEL_OPTIONS.map((option) => {
-                const selected = settings.model === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    className={`model-option${selected ? " selected" : ""}`}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => updateSettings({ model: option.id })}
-                  >
-                    <span className="model-option-mark" aria-hidden="true"><Cpu size={17} /></span>
-                    <span className="model-option-copy">
-                      <b>{option.name}</b>
-                      <small>{option.detail}</small>
-                      <code>ollama pull {option.id}</code>
-                    </span>
-                    <span className="model-option-check" aria-hidden="true">{selected && <Check size={17} />}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="settings-model-note">Switching applies to the next turn or review; no restart is needed. The selected model is warmed when the app opens and right after a switch, so the first turn is not cold. Voice, delivery, and plan requests use the same choice. Pull it once so it is ready: <code>ollama pull qwen3.5:4b</code>. When you enable your own API key below, it is used instead of this local model.</p>
+            {localModels && localModels.models.length > 0 ? (
+              <div className="model-options" role="radiogroup" aria-label="Local model">
+                {localModels.models.map((option) => {
+                  const selected = settings.model === option.id;
+                  const measured = [option.parameterSize, formatModelSize(option.sizeBytes)].filter(Boolean).join(" · ");
+                  return (
+                    <button
+                      key={option.id}
+                      className={`model-option${selected ? " selected" : ""}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => updateSettings({ model: option.id })}
+                    >
+                      <span className="model-option-mark" aria-hidden="true"><Cpu size={17} /></span>
+                      <span className="model-option-copy">
+                        <b>{option.label}</b>
+                        <small>{measured ? `${measured} · pulled on this machine.` : "Pulled on this machine."}</small>
+                        <code>ollama pull {option.id}</code>
+                      </span>
+                      <span className="model-option-check" aria-hidden="true">{selected && <Check size={17} />}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="settings-model-note" role="status">
+                {localModels?.hint || <>No local models found yet. Start Ollama and pull one: <code>ollama pull {DEFAULT_LOCAL_MODEL}</code>.</>}
+              </p>
+            )}
+            {localModels && localModels.models.length > 0 && localModels.hint ? (
+              <p className="settings-model-note" role="status">{localModels.hint}</p>
+            ) : null}
+            {localModels && localModels.models.length > 0 && !selectedModelInstalled ? (
+              <p className="settings-model-note" role="status">
+                <b>{settings.model}</b> is selected but is not pulled on this machine. Run <code>ollama pull {settings.model}</code> or pick one above.
+              </p>
+            ) : null}
+            <p className="settings-model-note">Switching applies to the next turn or review; no restart is needed. The selected model is warmed when the app opens and right after a switch, so the first turn is not cold. Voice, delivery, and plan requests use the same choice. When you enable your own API key below, it is used instead of this local model.</p>
           </section>
           )}
 

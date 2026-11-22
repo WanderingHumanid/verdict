@@ -111,7 +111,7 @@ The API verifies the JWT against Supabase and holds **no database key** — that
    - `"transcription": "ready"`
    - `"status": "ready"` once the first request succeeds.
 
-**Note:** `Settings → Local model` has no effect on the hosted path — `use_model()` only applies to local Ollama models. The API uses `OPENAI_MODEL` for every call. Remove or ignore that control in the deployed build if it confuses teammates.
+**Note:** the deployed build now hides `Settings → Local model` automatically. `GET /api/models` answers `local: false` whenever the API is reached over a public host, and Settings shows **Your own API key** in its place. With `LLM_PROVIDER=openai`, every call uses `OPENAI_MODEL`.
 
 ### Optional: Hugging Face Spaces (only for full server voice)
 
@@ -155,7 +155,7 @@ Teammates can use the shared deployment key, or bring their own: **Settings → 
 
 - **Hosts allowed by default:** Groq, OpenAI, OpenRouter, Mistral, DeepSeek, Together, xAI, Cloudflare AI Gateway. Self-hosted or another provider? Set `BYOK_ALLOWED_HOSTS` on Render (comma-separated; https only; `http://127.0.0.1` and `localhost` are always permitted for developer machines).
 - **Precedence:** a learner's enabled key is used for turns, reviews, the weighted judge, delivery coaching, voice and practice plans for their own requests; the shared key stays the fallback for everyone else.
-- **Local model section:** hidden on the Pages build, because the browser cannot reach the developer machine's Ollama. It reappears on localhost (`localhost`, `127.0.0.1`, `[::1]`), or anywhere the build sets `VITE_LOCAL_MODELS=1`.
+- **Local model section:** decided by the API, not the browser. `GET /api/models` returns `local: true` only when the API request arrives over loopback, and its `models` list contains every model pulled into that machine's Ollama. On the deployed build the API is a public host, so the section is hidden and **Your own API key** is the only model control.
 
 ---
 

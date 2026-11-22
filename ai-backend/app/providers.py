@@ -2,13 +2,20 @@
 
 Every model call in the app goes through this module, so the same code runs
 against `ollama` in development and against a hosted OpenAI-compatible endpoint
-when the app is deployed. Selection is explicit through `LLM_PROVIDER`, or
-automatic: a configured `OPENAI_API_KEY` means hosted, otherwise Ollama.
+when the app is deployed.
+
+Selection is explicit through `LLM_PROVIDER`, or automatic and local-first:
+when the Ollama daemon on this machine answers with at least one model, that
+local model is used even if a hosted key is configured. Cloud is the fallback
+for machines without local inference. Set ``LLM_LOCAL_FIRST=0`` to restore the
+old "a key means hosted" order.
 """
 
+import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -18,13 +25,21 @@ import httpx
 
 from . import byok as _byok
 from .byok import BYOKConfig
-from .local_models import DEFAULT_LOCAL_MODEL, LOCAL_MODELS
+from .local_models import DEFAULT_LOCAL_MODEL, is_local_model
 from .ollama_client import OLLAMA_BASE_URL
+from .ollama_client import list_models as ollama_models
 from .ollama_client import stream_chat as ollama_stream
 
 logger = logging.getLogger(__name__)
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_LOCAL_MODEL).strip() or DEFAULT_LOCAL_MODEL
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+# How long an auto-mode probe of the local daemon is trusted. Short enough to
+# notice Ollama starting or stopping, long enough that a burst of agent calls
+# does not probe once per call.
+_LOCAL_PROBE_TTL = 15.0
+_local_probe: tuple[float, bool] | None = None
+_local_probe_lock = asyncio.Lock()
 
 # One request's model choice, scoped by `use_model` so concurrent learners can
 # use different local models without changing process-wide state.
@@ -48,7 +63,7 @@ def use_model(model: str | None, byok: BYOKConfig | None = None) -> Iterator[Non
     the voice socket) and is all the provider transport is allowed to use.
     """
     config = byok if byok is not None else _byok.request_byok()
-    token = _requested_model.set(model if model in LOCAL_MODELS else None)
+    token = _requested_model.set(model if is_local_model(model) else None)
     with _byok.byok_scope(config):
         try:
             yield
@@ -56,12 +71,66 @@ def use_model(model: str | None, byok: BYOKConfig | None = None) -> Iterator[Non
             _requested_model.reset(token)
 
 
+def local_first() -> bool:
+    """Whether a detected local daemon outranks a configured hosted key."""
+    return os.getenv("LLM_LOCAL_FIRST", "1").strip().lower() not in (
+        "0",
+        "off",
+        "false",
+        "no",
+    )
+
+
+def _explicit_provider() -> str | None:
+    configured = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+    return configured if configured in ("openai", "ollama") else None
+
+
+def reset_local_probe() -> None:
+    """Forget the cached probe; used by tests and after a provider switch."""
+    global _local_probe
+    _local_probe = None
+
+
+async def ensure_provider() -> str:
+    """Resolve auto mode before a model call, preferring local inference.
+
+    A learner's own key always wins. An explicit ``LLM_PROVIDER`` always wins.
+    Otherwise, in auto mode, the local daemon is probed at most once per
+    ``_LOCAL_PROBE_TTL``: if it answers with a model, local is used even when
+    ``OPENAI_API_KEY`` is set, so a developer machine never silently bills the
+    cloud. With no key and no daemon, Ollama is still reported so the health
+    hint can explain how to start it.
+    """
+    global _local_probe
+    if _byok.active() is not None or _explicit_provider() is not None:
+        return provider()
+    if not local_first() or not _api_key():
+        # Without a key the local path is already chosen; a local-first
+        # deployment has no competing provider to resolve.
+        return provider()
+    now = time.monotonic()
+    if _local_probe is None or now - _local_probe[0] >= _LOCAL_PROBE_TTL:
+        async with _local_probe_lock:
+            now = time.monotonic()
+            if _local_probe is None or now - _local_probe[0] >= _LOCAL_PROBE_TTL:
+                _local_probe = (now, bool(await ollama_models()))
+    return provider()
+
+
+async def installed_local_models() -> list[dict[str, Any]]:
+    """Models pulled into this machine's Ollama daemon (empty when unreachable)."""
+    return await ollama_models()
+
+
 def provider() -> str:
     if _byok.active() is not None:
         return "byok"
-    configured = os.getenv("LLM_PROVIDER", "auto").strip().lower()
-    if configured in ("openai", "ollama"):
+    configured = _explicit_provider()
+    if configured is not None:
         return configured
+    if local_first() and _local_probe is not None and _local_probe[1]:
+        return "ollama"
     return "openai" if _api_key() else "ollama"
 
 
@@ -286,6 +355,7 @@ async def chat(
     num_predict: int = 1400,
     json_schema: dict[str, Any] | None = None,
 ) -> str:
+    await ensure_provider()
     if provider() == "ollama":
         return await _ollama_chat(messages, temperature, num_predict, json_schema)
     payload = _hosted_payload(messages, temperature, num_predict, json_schema, stream=False)
@@ -307,6 +377,7 @@ async def stream(
     temperature: float = 0.75,
     num_predict: int = 240,
 ) -> AsyncIterator[str]:
+    await ensure_provider()
     if provider() == "ollama":
         async for delta in ollama_stream(
             messages, num_predict=num_predict, model=local_model()
@@ -346,6 +417,7 @@ async def stream(
 
 
 async def is_available() -> bool:
+    await ensure_provider()
     config = _byok.active()
     if config is not None:
         # Trusting the key rather than probing /models: polling it would charge
@@ -373,6 +445,7 @@ async def is_available() -> bool:
 
 async def is_loaded() -> bool:
     """Hosted models need no warm-up; Ollama reports whether the model is resident."""
+    await ensure_provider()
     if _byok.active() is not None or provider() == "openai":
         return await is_available()
     try:
@@ -387,6 +460,7 @@ async def is_loaded() -> bool:
 
 async def warm() -> None:
     """Load a local model ahead of the first turn; a no-op for hosted endpoints."""
+    await ensure_provider()
     if _byok.active() is not None or provider() == "openai":
         return
     try:

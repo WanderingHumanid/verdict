@@ -69,9 +69,10 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
   }, [recording, recordOnly]);
 
   useEffect(() => {
-    if (!recordOnly) return;
+    // Report the current take in every mode: the Delivery Room uses it to know
+    // when a take exists, and the verdict flow uses it to carry the recording.
     onTakeRef.current?.(file ? { file, retain } : null);
-  }, [file, retain, recordOnly]);
+  }, [file, retain]);
 
   useEffect(() => () => {
     window.clearInterval(timerRef.current);
@@ -312,7 +313,8 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
           </>
         )}
         <p className="analysis-limit">Coaching estimate from an AI model, based on this recording only. Delivery states are observable patterns, not diagnoses. {result.retained ? "Kept in your private archive." : "Audio discarded after review."}</p>
-        <button className="button button-light" onClick={() => { pick(null); setRecSecs(0); }}><RotateCcw size={15} /> Try another take</button>
+        {/* The only next step after a reviewed take: record or upload another one. */}
+        <button className="button button-dark" onClick={() => { pick(null); setRecSecs(0); }}><RotateCcw size={15} /> Retake delivery</button>
       </>}
     </section>
   );

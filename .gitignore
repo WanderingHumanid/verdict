@@ -20,6 +20,8 @@ models/
 web/public/vad/
 *.sqlite3
 *.db
+# Written by the voice WebSocket test's in-memory checkpointer, not by the app.
+ai-backend/:memory:.ses
 coverage/
 dist/
 build/

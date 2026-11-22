@@ -32,7 +32,7 @@ Visitors can explore the public overview. A Supabase account is required to ente
 
 **Tune the opponent.** Settings carries the reply length and the adaptive-tactics switch, and both apply to a spoken round exactly as they do to a typed one: the voice room states the settings it is running with. Skipping the closing take is remembered for the session, so the second round skips in one click.
 
-**Choose where the model runs.** On a localhost build, Settings has a **Local model** section that switches every model-backed feature — debate turns, follow-ups, argument reviews, the weighted judge, practice plans, delivery coaching, and voice — to `qwen3.5:4b`. The app warms the selected model when it opens and right after a switch, so the first turn is not cold, and different signed-in learners can use different models at the same time. On a deployed build that section is hidden, because the browser cannot reach this machine's Ollama; the **Your own API key** section takes its place instead. Paste your Groq or OpenAI key (or any OpenAI-compatible endpoint, with its base URL and model id), and every model call — turns, reviews, delivery coaching, voice, plans — goes through your endpoint. The key lives in this browser's local storage only; the API validates and uses it per request, never stores it, and never logs it. The settings screen also has a test button that makes one cheap call to check the key before you rely on it.
+**Choose where the model runs.** The API is **local-first** when it runs on your machine: if Ollama answers with at least one pulled model, that local model is used even when a hosted key is also configured, and cloud is only the fallback. Settings has a **Local model** section that lists every model pulled into Ollama on that machine — not a fixed allowlist — and switching it changes every model-backed feature: debate turns, follow-ups, argument reviews, the weighted judge, practice plans, delivery coaching, and voice. The app warms the selected model when it opens and right after a switch, so the first turn is not cold, and different signed-in learners can use different models at the same time. The API's `/api/models` endpoint decides whether that section appears: it says `local: false` on a deployed host, so a deployed build shows the **Your own API key** section instead of a picker it cannot honour. Paste your Groq or OpenAI key (or any OpenAI-compatible endpoint, with its base URL and model id), and every model call — turns, reviews, delivery coaching, voice, plans — goes through your endpoint. The key lives in this browser's local storage only; the API validates and uses it per request, never stores it, and never logs it. The settings screen also has a test button that makes one cheap call to check the key before you rely on it.
 
 ![The learner space analysis view with seeded sample sessions, the argument profile, and the curated practice plan](docs/screenshots/account.png)
 
@@ -337,13 +337,14 @@ Set these in `ai-backend/.env` (see `.env.example`) unless noted.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `auto` | `ollama`, `openai`, or `auto`; auto uses the hosted provider once a key exists |
+| `LLM_PROVIDER` | `auto` | `ollama`, `openai`, or `auto`. In auto the local daemon wins when it has models; a key is the fallback |
+| `LLM_LOCAL_FIRST` | `1` | Set `0` to restore "a hosted key means hosted" and ignore a detected local daemon |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible endpoint, with or without the trailing `/v1` |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Model name sent to the hosted endpoint |
 | `OPENAI_JSON_MODE` | `json_schema` | Set `json_object` when the endpoint does not support JSON schemas |
 | `OPENAI_API_KEY` | empty | Server-side key for the hosted endpoint; never a `VITE_` variable |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local model endpoint the API calls |
-| `OLLAMA_MODEL` | `qwen3.5:4b` | Fallback local model when a request does not choose one in Settings; the supported choice is `qwen3.5:4b` |
+| `OLLAMA_MODEL` | `qwen3.5:4b` | Fallback local model when a request does not choose one; any pulled Ollama model can be chosen in Settings |
 | `BYOK_ALLOWED_HOSTS` | built-in list (Groq, OpenAI, OpenRouter, Mistral, DeepSeek, Together, xAI, Cloudflare) | Comma-separated extra host names allowed for learner-supplied keys; https only, loopback http always allowed |
 | `WEB_ORIGIN` | `http://127.0.0.1:5173` | Exact allowed browser origins, comma separated; wildcards are rejected |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,0.0.0.0` | Hosts the API will answer for |
@@ -376,6 +377,7 @@ In `web/.env`: `VITE_API_BASE_URL` (blank uses the dev proxy or a same-origin `/
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/health` | Model, transcription, and optional-tactic readiness |
+| `GET /api/models` | Installed local models plus whether this request reached the API over loopback; the source of truth for which Settings sections appear |
 | `POST /api/model/warm?model=...` | Best-effort, idempotent load of the selected local model; returns readiness without blocking the app |
 | `POST /api/debate/stream` | Streams one opponent reply, its turn diagnostics, and `[DONE]` over server-sent events |
 | `POST /api/debate/analyze` | Argument review: ratings, fallacy flags, counterpoints, disclosed gaps |
@@ -387,7 +389,7 @@ In `web/.env`: `VITE_API_BASE_URL` (blank uses the dev proxy or a same-origin `/
 | `POST /api/presentation/coach` | Delivery drills for an already-transcribed take, without uploading the audio again |
 | `POST /api/byok/test` | Validates a learner's own endpoint with one cheap call and reports reachability; nothing about the key is stored |
 
-Every endpoint except health requires a signed-in token, and model-backed requests are capped per learner. Both limits are process-local.
+Every endpoint except health and the local-model list requires a signed-in token, and model-backed requests are capped per learner. Both limits are process-local.
 
 ---
 

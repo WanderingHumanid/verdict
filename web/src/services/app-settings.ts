@@ -1,29 +1,47 @@
 export type ReplyLength = "concise" | "standard";
 export type ThemePreference = "classic" | "new";
 
-/** The local Ollama models the settings screen can switch between. */
-export const LOCAL_MODEL_OPTIONS = [
-  {
-    id: "qwen3.5:4b",
-    name: "Qwen 3.5 4B",
-    detail: "The supported local model. Quick replies for everyday rehearsals.",
-  },
-] as const;
+/** The fallback local model when no daemon list is available. */
+export const DEFAULT_LOCAL_MODEL = "qwen3.5:4b";
 
-export type LocalModel = (typeof LOCAL_MODEL_OPTIONS)[number]["id"];
-export const DEFAULT_LOCAL_MODEL: LocalModel = "qwen3.5:4b";
+/**
+ * A local Ollama model id.
+ *
+ * The set is decided by the machine: whatever has been pulled into the daemon
+ * on localhost can be chosen. The type stays a string so a newly pulled model
+ * never needs a frontend change; `isLocalModel` checks the id's shape instead.
+ */
+export type LocalModel = string;
+
+const LOCAL_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 
 export function isLocalModel(value: unknown): value is LocalModel {
-  return LOCAL_MODEL_OPTIONS.some((option) => option.id === value);
+  return typeof value === "string" && LOCAL_MODEL_NAME.test(value);
+}
+
+/** Friendly names for the models this project documents; others are prettified. */
+const KNOWN_MODEL_LABELS: Record<string, string> = {
+  "qwen3.5:4b": "Qwen 3.5 4B",
+  "gemma4:e4b": "Gemma 4 E4B",
+};
+
+/** A readable name for any Ollama model id, including ones pulled after this build. */
+export function modelLabel(id: string): string {
+  const known = KNOWN_MODEL_LABELS[id];
+  if (known) return known;
+  const [repo, tag] = id.split("@", 1)[0].split(":");
+  const base = (repo.split("/").pop() ?? repo).replace(/[_-]+/g, " ").trim();
+  const pretty = base ? base.replace(/\b\w/g, (letter) => letter.toUpperCase()) : id;
+  return tag ? `${pretty} ${tag.toUpperCase()}` : pretty;
 }
 
 /**
- * The "Local model" section only makes sense on the developer's machine, where
- * Ollama is actually listening. A deployed instance cannot reach one, so the
- * section is hidden unless the page is served from a loopback host (or the
- * build explicitly opts in with VITE_LOCAL_MODELS=1).
+ * Best-effort localhost check, used only when the API cannot answer
+ * `/api/models`. The API is authoritative because a deployed frontend may be
+ * served from any host while only a loopback API can reach this machine's
+ * Ollama.
  */
-export function isLocalSetup(): boolean {
+export function isLoopbackHost(): boolean {
   try {
     if (import.meta.env?.VITE_LOCAL_MODELS === "1") return true;
     const host = window.location?.hostname ?? "";

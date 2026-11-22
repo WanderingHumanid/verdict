@@ -9,8 +9,10 @@ from app import providers
 
 @pytest.fixture(autouse=True)
 def restore_transport():
+    providers.reset_local_probe()
     yield
     providers._transport = None
+    providers.reset_local_probe()
 
 
 def _env(monkeypatch, **values):
@@ -316,7 +318,7 @@ def test_unavailable_hints_name_the_configured_provider(monkeypatch):
     assert "OPENAI_API_KEY" in providers.unavailable_hint()
 
 
-def test_a_request_can_switch_to_an_allowlisted_local_model(monkeypatch):
+def test_a_request_can_switch_to_an_installed_local_model(monkeypatch):
     _env(monkeypatch, LLM_PROVIDER="ollama")
     seen: list[str] = []
 
@@ -325,16 +327,58 @@ def test_a_request_can_switch_to_an_allowlisted_local_model(monkeypatch):
         return httpx.Response(200, json={"message": {"content": "local reply"}})
 
     _transport(handler)
-    with providers.use_model("qwen3.5:4b"):
-        assert providers.model_name() == "qwen3.5:4b"
+    with providers.use_model("gemma4:e4b"):
+        assert providers.model_name() == "gemma4:e4b"
         asyncio.run(providers.chat([{"role": "user", "content": "hi"}]))
     # The override is scoped to the request, not process-wide.
     assert providers.model_name() == "qwen3.5:4b"
-    assert seen == ["qwen3.5:4b"]
+    assert seen == ["gemma4:e4b"]
 
 
-def test_an_unknown_model_cannot_escape_the_allowlist(monkeypatch):
+def test_a_malformed_model_name_cannot_escape_the_schema(monkeypatch):
     _env(monkeypatch, LLM_PROVIDER="ollama")
-    with providers.use_model("not-a-supported-model"):
+    with providers.use_model("not a model; rm -rf /"):
         assert providers.local_model() == "qwen3.5:4b"
     assert providers.local_model() == "qwen3.5:4b"
+
+
+def _daemon(monkeypatch, models):
+    async def list_models():
+        return [{"id": name, "label": name} for name in models]
+
+    monkeypatch.setattr(providers, "ollama_models", list_models)
+
+
+def test_auto_prefers_a_detected_local_daemon_over_a_configured_key(monkeypatch):
+    _env(monkeypatch, LLM_PROVIDER=None, OPENAI_API_KEY="sk-test", LLM_LOCAL_FIRST=None)
+    _daemon(monkeypatch, ["qwen3.5:4b", "gemma4:e4b"])
+
+    assert asyncio.run(providers.ensure_provider()) == "ollama"
+    assert providers.model_name() == "qwen3.5:4b"
+
+
+def test_auto_falls_back_to_the_key_when_no_daemon_answers(monkeypatch):
+    _env(monkeypatch, LLM_PROVIDER=None, OPENAI_API_KEY="sk-test", LLM_LOCAL_FIRST=None)
+    _daemon(monkeypatch, [])
+
+    assert asyncio.run(providers.ensure_provider()) == "openai"
+    assert providers.model_name() == "gpt-4o-mini"
+
+
+def test_an_explicit_provider_beats_a_detected_daemon(monkeypatch):
+    _env(monkeypatch, LLM_PROVIDER="openai", OPENAI_API_KEY="sk-test")
+    _daemon(monkeypatch, ["qwen3.5:4b"])
+
+    assert asyncio.run(providers.ensure_provider()) == "openai"
+
+
+def test_local_first_can_be_switched_off(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER=None,
+        OPENAI_API_KEY="sk-test",
+        LLM_LOCAL_FIRST="0",
+    )
+    _daemon(monkeypatch, ["qwen3.5:4b"])
+
+    assert asyncio.run(providers.ensure_provider()) == "openai"

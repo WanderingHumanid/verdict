@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -21,10 +22,13 @@ from .agents.laya_selector import is_available as laya_available
 from .agents.llm import chat
 from .auth import authenticate_request
 from .auth import configured as auth_configured
-from .local_models import LocalModel
+from .local_models import DEFAULT_LOCAL_MODEL, LocalModel
 from .providers import (
+    ensure_provider,
+    installed_local_models,
     is_available,
     is_loaded,
+    local_model,
     model_name,
     unavailable_hint,
     use_model,
@@ -36,7 +40,7 @@ from .providers import (
     warm as warm_model,
 )
 from .rate_limit import client_key, enforce_model_rate_limit, request_limiter
-from .runtime_config import validate_deployment
+from .runtime_config import PUBLIC_ENVIRONMENTS, validate_deployment
 from .schemas import (
     AnalysisEnvelope,
     AnalysisRequest,
@@ -254,6 +258,62 @@ async def health(model: LocalModel | None = None) -> dict[str, str | bool]:
             "transcription": "ready" if transcription_available() else "unavailable",
             "laya_available": laya_available(),
         }
+
+
+def _is_loopback_request(request: Request) -> bool:
+    """True when this request reached the API over the learner's own machine."""
+    host = request.url.hostname or ""
+    if host in ("localhost", "::1", "[::1]"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@app.get("/api/models")
+async def local_models(request: Request) -> dict[str, object]:
+    """The local Ollama models this browser can run, and whether it can run any.
+
+    This is the single source of truth for Settings: ``local`` is true only when
+    the API itself was reached over loopback on a non-public deployment, i.e.
+    the learner is running the app on their own machine. A deployed API answers
+    ``local: false`` even if its proxy rewrites the Host header, so a deployed
+    Settings screen shows the API-key section instead of a model picker it
+    cannot honour.
+    """
+    await ensure_provider()
+    provider = llm_provider()
+    local = DEPLOYMENT_ENV not in PUBLIC_ENVIRONMENTS and _is_loopback_request(request)
+    models: list[dict[str, object]] = []
+    hint = ""
+    if local:
+        models = await installed_local_models()
+        if not models:
+            hint = (
+                "Ollama is not reachable on this machine yet. Start it "
+                "(`ollama serve`) and pull a model "
+                f"(`ollama pull {DEFAULT_LOCAL_MODEL}`)."
+            )
+        elif provider != "ollama":
+            hint = (
+                "Ollama is running, but LLM_PROVIDER is set to "
+                f"{provider}. Remove it (or set LLM_PROVIDER=ollama) to use "
+                "these models."
+            )
+    installed = [str(model.get("id", "")) for model in models if model.get("id")]
+    # The browser falls back to `default` when its stored choice is not pulled.
+    # Prefer the configured default when it exists, otherwise the first model
+    # this daemon actually has, so a fresh machine still gets a working pick.
+    configured = local_model()
+    default = configured if configured in installed else (installed[0] if installed else configured)
+    return {
+        "local": local,
+        "provider": provider,
+        "default": default if local else DEFAULT_LOCAL_MODEL,
+        "models": models,
+        "hint": hint,
+    }
 
 
 @app.post(

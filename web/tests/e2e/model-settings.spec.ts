@@ -3,6 +3,18 @@ import { USER_ID, seedSignedIn } from "./support";
 
 const QWEN = "qwen3.5:4b";
 
+/** What the API reports on a developer machine with two models pulled. */
+const LOCAL_MODELS = {
+  local: true,
+  provider: "ollama",
+  default: QWEN,
+  hint: "",
+  models: [
+    { id: "qwen3.5:4b", label: "Qwen 3.5 4B", size: 3_200_000_000, parameter_size: "4.7B", quantization: "Q4_K_M" },
+    { id: "gemma4:e4b", label: "Gemma 4 E4B", size: 5_000_000_000, parameter_size: "8B", quantization: "Q4_K_M" },
+  ],
+};
+
 async function mockSupabase(page: Page) {
   await page.route("**/rest/v1/**", async (route) => {
     const request = route.request();
@@ -50,6 +62,7 @@ test("the local model choice reaches the next health check and debate turn", asy
     return route.fulfill({ json: { status: "ready", model_available: true, model_loaded: true } });
   });
   await mockSupabase(page);
+  await page.route("**/api/models", (route) => route.fulfill({ json: LOCAL_MODELS }));
   await page.route("**/api/health*", (route) => {
     healthModels.push(new URL(route.request().url()).searchParams.get("model") ?? "");
     return route.fulfill({
@@ -79,12 +92,11 @@ test("the local model choice reaches the next health check and debate turn", asy
   });
 
   await expect(page.getByRole("heading", { name: "Local model" })).toBeVisible();
+  // Every model pulled into the daemon is offered, not a fixed allowlist.
   const qwen = page.getByRole("radio", { name: /Qwen 3\.5 4B/ });
+  await expect(page.getByRole("radio", { name: /Gemma 4 E4B/ })).toBeVisible();
   await qwen.click();
   await expect(qwen).toHaveAttribute("aria-checked", "true");
-  // Gemma is gone from the options entirely.
-  await expect(page.getByRole("radio", { name: /Gemma/ })).toHaveCount(0);
-  await expect(page.getByText("gemma4:e4b")).toHaveCount(0);
 
   const stored = await page.evaluate(
     (key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").model,
@@ -120,6 +132,7 @@ test("your own API key stays in the browser and rides the debate stream", async 
 
   await seedSignedIn(page);
   await mockSupabase(page);
+  await page.route("**/api/models", (route) => route.fulfill({ json: LOCAL_MODELS }));
   await page.route("**/api/model/warm*", (route) =>
     route.fulfill({ json: { status: "ready", model_available: true, model_loaded: true } }),
   );
@@ -194,3 +207,27 @@ test("your own API key stays in the browser and rides the debate stream", async 
   const forgotten = await page.evaluate(() => window.localStorage.getItem("verdict-byok-v1"));
   expect(forgotten).toBeNull();
 });
+
+test("a deployed API hides the local picker and keeps the API-key section", async ({ page }) => {
+  await seedSignedIn(page);
+  await mockSupabase(page);
+  await page.route("**/api/models", (route) =>
+    route.fulfill({
+      json: { local: false, provider: "openai", default: QWEN, hint: "", models: [] },
+    }),
+  );
+  await page.route("**/api/health*", (route) =>
+    route.fulfill({ json: { status: "ready", model_available: true, laya_available: false } }),
+  );
+
+  await page.goto("/");
+  await page.waitForFunction(() => window.location.hash === "#/home");
+  await page.evaluate(() => {
+    window.location.hash = "#/settings";
+  });
+
+  // The browser is on loopback, but the API is deployed: no local picker.
+  await expect(page.getByRole("heading", { name: "Your own API key" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Local model" })).toHaveCount(0);
+});
+
