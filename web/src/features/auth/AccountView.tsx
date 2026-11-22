@@ -171,7 +171,7 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, onSignOut, onOpenSettings, focusRecordId, onFocusConsumed, theme = "classic", initialSection = "progress", onApplicationSettingsChange }: {
+export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, onSignOut, onOpenSettings, focusRecordId, onFocusConsumed, theme = "classic", initialSection = "progress", sectionRequest = 0, onApplicationSettingsChange }: {
   onStart: () => void;
   onDelivery: () => void;
   onContinue: (session: DebateRecord, turns: DebateRecordTurn[]) => void;
@@ -183,6 +183,8 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   onFocusConsumed?: () => void;
   theme?: ThemePreference;
   initialSection?: "progress" | "plan" | "archive";
+  /** Bumped by the header so choosing the same section twice still switches tabs. */
+  sectionRequest?: number;
   onApplicationSettingsChange?: (next: ApplicationSettings) => void;
 }) {
   const newTheme = theme === "new";
@@ -270,7 +272,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
 
   useEffect(() => {
     setTab(initialSection);
-  }, [initialSection]);
+  }, [initialSection, sectionRequest]);
 
   useEffect(() => {
     const userId = user?.id ?? null;
@@ -512,8 +514,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     }));
   }
 
-  async function loadPlan() {
-    if (planLoaded || planLoading) return;
+  async function loadPlan(options: { force?: boolean } = {}) {
+    if (planLoading) return;
+    if (planLoaded && !options.force) return;
     if (!user) {
       setStoredPlan(null);
       setPlanLoaded(true);
@@ -977,7 +980,12 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             </div>
           )}
 
-          {planError && <div className="archive-error" role="alert">{planError}</div>}
+          {planError && (
+            <div className="archive-error" role="alert">
+              {planError}{" "}
+              <button className="button button-light" type="button" onClick={() => void loadPlan({ force: true })}>Retry</button>
+            </div>
+          )}
         </section>
       )}
 

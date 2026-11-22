@@ -509,6 +509,9 @@ export default function App() {
   const [recordId, setRecordId] = useState<string | null>(null);
   const [accountFocusId, setAccountFocusId] = useState<string | null>(null);
   const [accountStartSection, setAccountStartSection] = useState<"analysis" | "plan" | "archive">("analysis");
+  // Header items must land on their section even when it is the section that
+  // was already requested: bumping this makes AccountView switch tabs again.
+  const [accountSectionRequest, setAccountSectionRequest] = useState(0);
   const [continuation, setContinuation] = useState(false);
   const [continuedHistoryCount, setContinuedHistoryCount] = useState(0);
   const [recordNotice, setRecordNotice] = useState("");
@@ -1655,6 +1658,7 @@ export default function App() {
     setAuthPurpose(null);
     setAccountFocusId(null);
     setAccountStartSection("analysis");
+    setAccountSectionRequest((request) => request + 1);
     setView("account");
   }
 
@@ -1668,6 +1672,7 @@ export default function App() {
     setAuthPurpose(null);
     setAccountFocusId(null);
     setAccountStartSection("plan");
+    setAccountSectionRequest((request) => request + 1);
     setView("account");
   }
 
@@ -2631,6 +2636,7 @@ export default function App() {
                     initialSection={accountStartSection === "plan" ? "plan" : accountStartSection === "archive" ? "archive" : "progress"}
                     onApplicationSettingsChange={updateApplicationSettings}
                     onOpenSettings={openSettings}
+                    sectionRequest={accountSectionRequest}
                   />
                 )}
             </Suspense>
