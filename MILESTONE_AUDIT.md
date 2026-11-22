@@ -58,7 +58,7 @@ scores directly, with the gap disclosed to the learner.
 | Reports and visualization modules | Partial | Verdict delivery section, signal rows, drills, archive CSV, print. No native PDF or Excel export |
 | Testing and validations | Done | `ai-backend/tests/` (430 tests) covers the deterministic gates, the agent graphs and the request contracts with deterministic model fakes, so no Ollama is needed; 36 Playwright tests cover the browser paths, including a full spoken turn and the coverage-aware weighted rank, and all pass in a clean run. `.github/workflows/ci.yml` defines ruff, pytest, the fallacy-set check, the typecheck, the build and Playwright; it has not yet run on a GitHub runner |
 | Deploy with Docker and cloud services | Partial | `ai-backend/Dockerfile` (runtime + test stages), `web/Dockerfile` + `nginx.conf`, `docker-compose.yml`, `.env.docker.example`, and hosted OpenAI-compatible routing in `app/providers.py`. **No public deployment exists.** |
-| Final documentation and presentation | Partial | `README.md`, `PROGRESS.md`, this file, and `docs/demo.webm`; documentation and a recorded walkthrough exist, but there is no slide deck |
+| Final documentation and presentation | Partial | `README.md`, `PROGRESS.md`, this file, and `docs/demo.webm` (a real signed-in walkthrough); documentation and a recorded walkthrough exist, but there is no slide deck |
 
 **Verdict: not fully implemented.** The testing and packaging half is done; the deployment half is
 not. Earlier runs of this audit verified the compose stack on :8080 with a real model turn over
@@ -106,16 +106,18 @@ window. Those are the next architectural steps, not gaps against the milestones.
    landing page and relies on the resume banner.
 3. No deployment exists. Hosted generation works through `OPENAI_API_KEY` with any
    OpenAI-compatible endpoint, but nobody has hosted it, so there is no URL, no monitoring, and
-   no public URL. The current walkthrough is in `docs/demo.webm`, captured from the browser-test
-   fixture rather than a live model call, so it shows the interface but is not a demo anyone can
-   try. Do not expose the guest-mode API publicly.
+   no public URL. The current walkthrough is in `docs/demo.webm`, recorded from a real signed-in
+   session that walks from sign-in through the practice desk, analysis and archive to the saved
+   verdict, so it shows the interface but is not a demo anyone can try. Do not expose the
+   guest-mode API publicly.
 4. Fallacy recall is weak: 35–45% at 73.7–77.8% precision on 50 author-labelled snippets with one
    local model. The set is small and author-labelled, only one model was measured, and a correct
    label does not prove the quote is the best span. Raw runs are in `ai-backend/evals/`.
 5. `ruff check app tests` passes with no findings.
-6. The current screenshots and `docs/demo.webm` are seeded browser-test fixture captures, not a
-   real learner's account or live model calls; their README captions say so. A full local round
-   against `qwen3.5:4b` also ran end to end before the browser sign-in gate.
+6. The current README screenshots are captures from a real signed-in session and that learner's
+   saved archive, including a live round against `qwen3.5:4b` and its saved verdict. `docs/demo.webm`
+   is a real signed-in walkthrough of the current UI; it replaces the older seeded browser-test
+   fixture recording.
 7. The reply verifier is a heuristic, not a fact-check. A draft that addresses the learner
    directly ("you should…") can pass the engagement check without sharing the latest point's
    vocabulary. "Checked" in the room means the deterministic form checks passed; it does not

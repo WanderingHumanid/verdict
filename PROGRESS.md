@@ -50,7 +50,7 @@ Recording and upload, timestamped transcription, pace, filler (under-reported by
 
 ## What's next, in order
 
-1. Deploy the demo: host the API with a hosted provider key and point the static frontend at it, so the product can be tried without a 3.4 GB Ollama install. A complete current-UI walkthrough is already captured in `docs/demo.webm` from the signed-in browser-test fixture.
+1. Deploy the demo: host the API with a hosted provider key and point the static frontend at it, so the product can be tried without a 3.4 GB Ollama install. A current-UI walkthrough, recorded from a real signed-in session, is in `docs/demo.webm`.
 2. Apply `20261010120000_create_learning_plans.sql` and exercise the Plan tab end to end with a real signed-in account, alongside auth, archive, profiles, retention, and dashboard checks.
 3. Improve fallacy recall (currently 35–45%) without losing precision, grow the labelled set beyond 50 snippets, and re-run the baseline against the hosted model with its name attached.
 4. Make the arena and verdict views hash addressable so a mid-debate refresh resumes where the learner was instead of landing on the home page; narrow `connect-src` in production.
@@ -66,6 +66,6 @@ Recording and upload, timestamped transcription, pace, filler (under-reported by
 - `cd web` then `npx tsc -b` and `npm run build` finish with no errors.
 - `docker compose build web` and `docker compose build api` both build, and `docker compose config -q` validates.
 - `cd ai-backend` then `uv run python evals/evaluate_fallacies.py` ran three times against `qwen3.5:4b`; the results are in `evals/fallacy_results_qwen3.5-4b.md` (73.7–77.8% precision, 35.0–45.0% recall).
-- A full local round against the same model ran end to end before browser practice became sign-in gated, and the API health check reported `"status": "ready"`. The current screenshots and the continuous 31-second `docs/demo.webm` are captured from the signed-in browser-test fixture with deterministic responses, not a live model call; their README captions say so.
+- A real round with two learner turns and a full review ran end to end against `qwen3.5:4b` in the signed-in app, and the API health check reported `"status": "ready"`. The current README screenshots come from that session, the learner's saved archive, and the signed-in practice views. `docs/demo.webm` is a real signed-in walkthrough of the current UI, replacing the older browser-test fixture recording.
 
 Not verified in this environment: a public deployment, monitoring, and the GitHub Actions workflow on a GitHub runner. `docker compose up` was not repeated after these changes; only the image builds and config were checked.
