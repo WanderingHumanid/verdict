@@ -423,59 +423,68 @@ export async function streamOpponentReply(
   let buffer = "";
   let replyText = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const event = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const data = event
-        .split("\n")
-        .find((line) => line.startsWith("data: "))
-        ?.slice(6);
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const event = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = event
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6);
 
-      if (data === "[DONE]") {
-        const tail = scrubber.flush();
-        if (tail) {
-          onDelta(tail);
-          replyText += tail;
+        if (data === "[DONE]") {
+          const tail = scrubber.flush();
+          if (tail) {
+            onDelta(tail);
+            replyText += tail;
+          }
+          if (!replyText) throw new Error("The opponent returned an empty reply.");
+          return replyText;
         }
-        if (!replyText) throw new Error("The opponent returned an empty reply.");
-        return replyText;
-      }
-      if (data) {
-        let payload: { final_delta?: string; diagnostics?: string; error?: string };
-        try {
-          payload = JSON.parse(data) as {
-            final_delta?: string;
-            diagnostics?: string;
-            error?: string;
-          };
-        } catch {
-          continue;
-        }
-        if (payload.error) throw new Error(payload.error);
-        if (payload.diagnostics) {
+        if (data) {
+          let payload: { final_delta?: string; diagnostics?: string; error?: string };
           try {
-            onDiagnostics?.(JSON.parse(payload.diagnostics) as TurnDiagnostics);
+            payload = JSON.parse(data) as {
+              final_delta?: string;
+              diagnostics?: string;
+              error?: string;
+            };
           } catch {
-            /* Diagnostics are additive; a malformed frame must not drop the reply. */
+            continue;
+          }
+          if (payload.error) throw new Error(payload.error);
+          if (payload.diagnostics) {
+            try {
+              onDiagnostics?.(JSON.parse(payload.diagnostics) as TurnDiagnostics);
+            } catch {
+              /* Diagnostics are additive; a malformed frame must not drop the reply. */
+            }
+          }
+          if (payload.final_delta) {
+            const clean = scrubber.push(payload.final_delta);
+            if (clean) {
+              onDelta(clean);
+              replyText += clean;
+            }
           }
         }
-        if (payload.final_delta) {
-          const clean = scrubber.push(payload.final_delta);
-          if (clean) {
-            onDelta(clean);
-            replyText += clean;
-          }
-        }
+        boundary = buffer.indexOf("\n\n");
       }
-      boundary = buffer.indexOf("\n\n");
     }
-  }
 
-  throw new Error("The opponent reply ended before the final response was ready.");
+    throw new Error("The opponent reply ended before the final response was ready.");
+  } catch (error) {
+    // A failed turn must not leave the server drafting into an open connection:
+    // cancel the body so the model slot frees for the retry.
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
 }

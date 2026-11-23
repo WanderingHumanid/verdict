@@ -139,7 +139,16 @@ export function useSpeechPlayer() {
     setState((current) => ({ ...current, playing: false, activeIndex: null }));
   }, []);
 
-  useEffect(() => () => clear(), [clear]);
+  // Unmount only: stop playback and release the hardware context. Chrome caps
+  // live AudioContexts per page, so a context kept alive after the room closes
+  // would silence the opponent after a handful of visits. `clear()` alone is
+  // not enough — it runs between turns too, while the context must survive.
+  useEffect(() => () => {
+    clear();
+    const ctx = contextRef.current;
+    contextRef.current = null;
+    if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
+  }, [clear]);
 
   // `getVoices()` is often empty on the first render. Load once now and again
   // whenever the platform reports its voices, so a reply never races the list.

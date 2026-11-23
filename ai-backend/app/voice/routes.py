@@ -251,12 +251,17 @@ class VoiceConnection:
             {"type": "transcript", "speaker": "learner", "content": text, "pending": False}
         )
         self.session.record_learner(text)
-        await self._answer(
-            text,
-            speech_end_ms=pending.get("speech_end_ms"),
-            received_at_ms=pending.get("received_at_ms"),
-            delivery_cue=pending.get("cue"),
-            stt_ms=pending.get("stt_ms", 0),
+        # Spawn the turn like the text and push-to-talk paths do: awaiting it
+        # here would block the receive loop, so an interrupt frame could not
+        # be read until the reply finished, and `busy` would stay false.
+        self._turn = asyncio.create_task(
+            self._answer(
+                text,
+                speech_end_ms=pending.get("speech_end_ms"),
+                received_at_ms=pending.get("received_at_ms"),
+                delivery_cue=pending.get("cue"),
+                stt_ms=pending.get("stt_ms", 0),
+            )
         )
 
     async def _begin_text_turn(self, text: str) -> None:

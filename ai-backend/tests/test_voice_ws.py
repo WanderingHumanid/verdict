@@ -463,6 +463,50 @@ def test_an_interrupt_stores_only_the_words_that_were_played(client, monkeypatch
     assert events[-1]["state"] == "interrupted"
 
 
+def test_an_interrupt_reaches_a_confirmed_hands_free_turn(client, monkeypatch):
+    """The confirm path must spawn the turn, not await it inside the receive loop.
+
+    Awaiting blocked the socket: an interrupt frame sat unread until the reply
+    finished, so barge-in silently did nothing on hands-free turns.
+    """
+    _prepare(monkeypatch, delay=0.2)
+    events: list[dict] = []
+    with _connect(client) as socket:
+        _start(socket)
+        socket.send_json(
+            {
+                "type": "utterance_start",
+                "speech_end_ms": 1_700_000_000_000,
+                "mode": "hands_free",
+            }
+        )
+        socket.send_bytes(WAV)
+        while True:
+            event = socket.receive_json()
+            if event["type"] == "transcript" and event.get("pending"):
+                break
+        socket.send_json({"type": "confirm"})
+        captions = 0
+        while True:
+            frame = socket.receive()
+            if frame.get("bytes"):
+                captions += 1
+                if captions == 1:
+                    socket.send_json({"type": "interrupt", "played": 1})
+                continue
+            event = json.loads(frame["text"])
+            events.append(event)
+            if event["type"] == "state" and event["state"] in ("interrupted", "listening"):
+                break
+
+    transcript = next(event for event in events if event["type"] == "transcript"
+                      and event["speaker"] == "opponent")
+    assert transcript["interrupted"] is True
+    assert transcript["content"].endswith("[interrupted]")
+    assert "year three" not in transcript["content"]
+    assert events[-1]["state"] == "interrupted"
+
+
 def test_a_second_utterance_while_the_opponent_speaks_is_refused_not_queued(client, monkeypatch):
     _prepare(monkeypatch, delay=0.2)
     events: list[dict] = []

@@ -211,6 +211,58 @@ def test_a_delivery_without_a_content_verdict_is_not_scored_as_passing():
     assert communication["citations"] == []
 
 
+def test_an_archived_delivery_without_segments_still_validates_and_scores():
+    """Archived takes are stored without their timestamped segments.
+
+    The judge reads the transcript and the report, never the segments, so a
+    re-score loaded from the archive must pass request validation instead of
+    failing with a 422 and leaving the round permanently unscored.
+    """
+    from app.schemas import JudgeRequest
+
+    transcript = "A city levy is the fairest way to fund the library."
+    signals = analyze_delivery([{"text": transcript, "start": 0.0, "end": 4.0}])
+    delivery = {
+        "transcript": transcript,
+        "segments": [],
+        "signals": signals,
+        "report": {
+            "transcript": transcript,
+            "communication_score": 4,
+            "strengths": ["steady pace"],
+            "drills": [
+                {
+                    "pattern": "rushed",
+                    "start": 1.0,
+                    "end": 3.0,
+                    "what_happened": "clipped the ending",
+                    "try_this": "slow the final sentence",
+                    "example": "Say the last line at half pace.",
+                }
+            ],
+            "next_line": "Open with the claim, then the reason.",
+            "content_reviewable": True,
+        },
+        "retained": False,
+    }
+    request = JudgeRequest.model_validate(
+        {
+            "topic": TOPIC,
+            "learner_position": POSITION,
+            "report": _report(),
+            "delivery": delivery,
+            "turns": _turns(DIRECT_REBUTTAL),
+        }
+    )
+    verdict, _gaps = _run(
+        request.report.model_dump(),
+        request.delivery.model_dump(),
+        [turn.model_dump() for turn in request.turns],
+    )
+    assert verdict is not None
+    assert _dim(verdict, "communication")["score"] == 4.0
+
+
 def test_fallacy_quotes_are_cited_in_the_logic_dimension():
     verdict, _gaps = _run(_report())
     logical = _dim(verdict, "logical")

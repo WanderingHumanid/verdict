@@ -68,6 +68,12 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
     if (recording) onTakeRef.current?.(null);
   }, [recording, recordOnly]);
 
+  // The three-minute cap lives in an effect, not inside the timer's state
+  // updater: updaters must stay pure, and StrictMode double-invokes them.
+  useEffect(() => {
+    if (recording && recSecs >= MAX_SEC) void stopRecording();
+  }, [recording, recSecs]);
+
   useEffect(() => {
     // Report the current take in every mode: the Delivery Room uses it to know
     // when a take exists, and the verdict flow uses it to carry the recording.
@@ -170,10 +176,7 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
       pick(null);
       setRecording(true);
       setRecSecs(0);
-      timerRef.current = window.setInterval(() => setRecSecs((s) => {
-        if (s + 1 >= MAX_SEC) void stopRecording();
-        return s + 1;
-      }), 1000);
+      timerRef.current = window.setInterval(() => setRecSecs((s) => s + 1), 1000);
     } catch {
       setError("Microphone access was blocked. Allow the microphone or upload a file instead.");
     }
@@ -182,7 +185,10 @@ export function PresentationRoom({ topic, sessionId, compact, initialResult = nu
   async function stopRecording() {
     window.clearInterval(timerRef.current);
     setRecording(false);
-    recorderRef.current?.stop();
+    const recorder = recorderRef.current;
+    // The auto-stop and a manual Stop can land together; stopping an inactive
+    // recorder throws InvalidStateError.
+    if (recorder && recorder.state !== "inactive") recorder.stop();
   }
 
   function seek(seconds: number) {

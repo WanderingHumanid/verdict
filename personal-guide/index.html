@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f4f0e6" />
     <meta
       name="description"
-      content="A plain-language map of the Verdict debate coach codebase: the stack, the core modules, the flows, the honest limits, a 57-question viva bank, and a run sheet for the final presentation."
+      content="A plain-language map of the Verdict debate coach codebase: the stack, the core modules, the flows, the honest limits, real screenshots, a 57-question viva bank, and a run sheet for the final presentation."
     />
     <title>Verdict — Project Guide</title>
     <link rel="stylesheet" href="styles.css" />
@@ -82,7 +82,7 @@
               <a class="button button-dark" href="#questions">Open the question bank <span aria-hidden="true">↓</span></a>
               <a class="text-link" href="#flows">Walk a debate turn <span aria-hidden="true">↘</span></a>
             </div>
-            <p class="hero-meta">21 core modules · 5 flows · 57 viva questions · 1 showcase run sheet · refreshed 16 Nov 2026</p>
+            <p class="hero-meta">21 core modules · 5 flows · 57 viva questions · real screenshots · refreshed 22 Nov 2026</p>
           </div>
 
           <aside class="glance" aria-label="Project at a glance">
@@ -167,6 +167,47 @@
               <li><b>4:15</b><span>Archive</span><small>Show the saved session, the plan, and the weighted rank.</small></li>
             </ol>
           </div>
+
+          <div class="build-gallery" aria-labelledby="build-gallery-title">
+            <div class="build-gallery-head">
+              <div>
+                <p class="eyebrow">THE REAL BUILD / 22 NOV 2026</p>
+                <h3 id="build-gallery-title">Not mockups. One signed-in session.</h3>
+              </div>
+              <p>
+                These captures come from the reference account used for the final walkthrough.
+                The round is saved in its archive, so the verdict can be reopened during the talk.
+                Every image opens at full size.
+              </p>
+            </div>
+            <div class="build-gallery-grid">
+              <figure class="build-shot is-wide">
+                <a href="screenshots/arena.png" target="_blank" rel="noopener">
+                  <img src="screenshots/arena.png" width="1600" height="1000" alt="A live Verdict rehearsal against the Skeptic, with two checked opponent replies and the learner's turns in one transcript." loading="lazy" />
+                </a>
+                <figcaption><b>A live round</b><span>The Skeptic answers two learner turns on a school phone ban. Every reply is labelled CHECKED, not mocked up.</span></figcaption>
+              </figure>
+              <figure class="build-shot is-wide">
+                <a href="screenshots/verdict.png" target="_blank" rel="noopener">
+                  <img src="screenshots/verdict.png" width="1600" height="1000" alt="The saved verdict from the real round: 78 out of 100, four of five dimensions, ranked first of eighteen like-for-like rounds." loading="lazy" />
+                </a>
+                <figcaption><b>The saved verdict</b><span>78/100 on 4 of 5 dimensions, ranked 1st of 18 like-for-like rounds. Delivery was skipped, so the weights were rescaled and the gap disclosed.</span></figcaption>
+              </figure>
+              <figure class="build-shot">
+                <a href="screenshots/setup.png" target="_blank" rel="noopener">
+                  <img src="screenshots/setup.png" width="1600" height="1000" alt="The Verdict setup wizard with a custom motion and the match summary beside the steps." loading="lazy" />
+                </a>
+                <figcaption><b>Set the terms</b><span>Motion, side, opponent, pressure, and clock, with the match summary beside the steps.</span></figcaption>
+              </figure>
+              <figure class="build-shot">
+                <a href="screenshots/analysis.png" target="_blank" rel="noopener">
+                  <img src="screenshots/analysis.png" width="1600" height="1000" alt="The Verdict analysis view with real saved rounds, an argument trend, and the strongest and weakest signals." loading="lazy" />
+                </a>
+                <figcaption><b>The record</b><span>Real saved rounds in Analysis: trend, strongest signal, and the next area to sharpen.</span></figcaption>
+              </figure>
+            </div>
+            <p class="build-gallery-note">The same captures are used in the repository README. The live round is also saved in the account, so the verdict can be demonstrated without replaying a model call.</p>
+          </div>
         </section>
 
         <section class="section" id="stack" aria-labelledby="stack-title">
@@ -244,8 +285,8 @@
               <p class="stack-where"><code>Dockerfile</code>s · <code>docker-compose.yml</code> · <code>.github</code></p>
               <dl>
                 <div><dt>Docker + Compose</dt><dd>API image, nginx web image, optional Ollama and model pull.</dd></div>
-                <div><dt>pytest</dt><dd>441 backend tests with deterministic model fakes.</dd></div>
-                <div><dt>Playwright</dt><dd>45 browser tests against a mocked API and Supabase.</dd></div>
+                <div><dt>pytest</dt><dd>515 backend tests with deterministic model fakes.</dd></div>
+                <div><dt>Playwright</dt><dd>50 browser tests against a mocked API and Supabase.</dd></div>
                 <div><dt>GitHub Actions</dt><dd>Workflow defined; not yet run on a GitHub runner.</dd></div>
               </dl>
             </article>
@@ -741,7 +782,7 @@
               <div class="module-body">
                 <div class="module-grid">
                   <div><span>WHAT IT IS</span><p>The runnable package and the evidence that it behaves.</p></div>
-                  <div><span>HOW IT WORKS</span><p>Two images: the FastAPI API and an nginx-served web app that proxies <code>/api</code>. Compose can add Ollama and a model-pull service. The backend has 441 pytest tests with deterministic fakes; Playwright covers 45 browser paths against mocked API and Supabase. The fallacy evaluation runs 50 labelled snippets. A GitHub Actions workflow runs the checks.</p></div>
+                  <div><span>HOW IT WORKS</span><p>Two images: the FastAPI API and an nginx-served web app that proxies <code>/api</code>. Compose can add Ollama and a model-pull service. The backend has 515 pytest tests with deterministic fakes; Playwright covers 50 browser paths against mocked API and Supabase. The fallacy evaluation runs 50 labelled snippets. A GitHub Actions workflow runs the checks.</p></div>
                   <div><span>USED BY</span><p>Local demo, portfolio review, and the presentation.</p></div>
                   <div><span>WATCH</span><p>No public deployment and no monitoring. The workflow has not run on GitHub yet. The images build and compose config validates, but the full compose stack was not repeated after the latest changes.</p></div>
                 </div>
@@ -865,7 +906,7 @@
                 <li><b>Closing take.</b> Act V records only; the verdict reviews the take automatically, the closing words join the single argument pass, skipping rescales the rest, and a take can be added or retaken later.</li>
                 <li><b>Like-for-like comparison.</b> A renormalized round is not on the same scale as a full one, so the weighted rank and the archive average compare only rounds with the same coverage, and the scorecard states how many dimensions were scored.</li>
                 <li><b>Data.</b> Row-level security, a private audio bucket, and no database credential in Python.</li>
-                <li><b>Proof.</b> 441 backend tests, 45 Playwright tests, both Docker images build, compose config validates.</li>
+                <li><b>Proof.</b> 515 backend tests, 50 Playwright tests, both Docker images build, compose config validates.</li>
               </ul>
             </article>
 
@@ -1868,8 +1909,8 @@
               <article class="flow-step"><span>1:45–3:15</span><div><h3>Demo 1 — one live turn</h3><p>Run setup → send an argument → point at the drafting label, then the checked label. Keep this to one turn.</p></div><em>§04 A</em></article>
               <article class="flow-step"><span>3:15–4:30</span><div><h3>Under the hood</h3><p>Map the four stations, then the five-stage turn: guard → memory → planner → draft → verify. “The browser never calls the model.”</p></div><em>§02 · §03</em></article>
               <article class="flow-step"><span>4:30–6:30</span><div><h3>Demo 2 — verdict and score</h3><p>Open one rubric rating, one grounded fallacy, one counterpoint, the 30/20/20/15/15 weights, and the saved weighted rank.</p></div><em>§04 B</em></article>
-              <article class="flow-step"><span>6:30–7:30</span><div><h3>Closing take and delivery</h3><p>Record a short take, or skip it to show Delivery left out and the other four weights rescaled. If setup is shaky, play the recorded walkthrough.</p></div><em>§04 C</em></article>
-              <article class="flow-step"><span>7:30–9:00</span><div><h3>Evidence, then limits</h3><p>441 backend tests, 45 browser tests, both images build. Then the weak spot: fallacy recall, local latency, no deployment.</p></div><em>§05</em></article>
+              <article class="flow-step"><span>6:30–7:30</span><div><h3>Closing take and delivery</h3><p>Record a short take, or skip it to show Delivery left out and the other four weights rescaled. If setup is shaky, open the saved round from Recent work and walk the transcript.</p></div><em>§04 C</em></article>
+              <article class="flow-step"><span>7:30–9:00</span><div><h3>Evidence, then limits</h3><p>515 backend tests, 50 browser tests, both images build. Then the weak spot: fallacy recall, local latency, no deployment.</p></div><em>§05</em></article>
               <article class="flow-step"><span>9:00–10:30</span><div><h3>The next four weeks</h3><p>Show the plan tab and its grounded drills. “The model teaches, but the learner's own numbers decide what is weak.”</p></div><em>§04 D</em></article>
               <article class="flow-step"><span>10:30–12:00</span><div><h3>Close and bridge to questions</h3><p>Deliver the closing line, stop talking, and ask which layer they want to open. Do not fill the silence with a third demo.</p></div><em>§06 · §08</em></article>
             </div>
@@ -1950,7 +1991,7 @@
                 <h4>Speech becomes signals.</h4>
                 <p>One take, transcribed once, folded into the same review; pace and fillers measured in Python.</p>
                 <dl>
-                  <div><dt>SHOW</dt><dd>Act V, or the recorded walkthrough.</dd></div>
+                  <div><dt>SHOW</dt><dd>Act V, or the saved verdict's delivery section.</dd></div>
                   <div><dt>SAY</dt><dd>“Skipping it leaves Delivery out and rescales the rest — no placeholder score.”</dd></div>
                 </dl>
                 <p class="slide-foot">BACKS · §04 C</p>
@@ -1958,7 +1999,7 @@
               <article class="slide">
                 <span class="slide-no">08</span>
                 <h4>The evidence — and the weak spot.</h4>
-                <p>441 backend tests, 45 browser tests, a measured fallacy baseline, and a local-only build.</p>
+                <p>515 backend tests, 50 browser tests, a measured fallacy baseline, and a local-only build.</p>
                 <dl>
                   <div><dt>SHOW</dt><dd>A small table: works / partial / not there.</dd></div>
                   <div><dt>SAY</dt><dd>“Fallacy recall is 35–45%. I measured it, and I am telling you first.”</dd></div>
@@ -2002,7 +2043,7 @@
                   <div><span>SHOW</span><p>Send one argument. Point at the drafting label, then the checked label. Open diagnostics only if asked.</p></div>
                   <div><span>SAY</span><p>“The full draft is written and reviewed before any text appears. What streams back is replay, not token generation.”</p></div>
                   <div><span>POINT AT</span><p><code>respond_stream</code>, <code>inspect_reply</code>, <code>fallback_reply</code> — §03 / §04 A.</p></div>
-                  <div><span>IF IT STALLS</span><p>5–10 seconds is normal on the 4B model; the clock pauses while it works. Keep narrating. If Ollama is unloaded, switch to the recorded round.</p></div>
+                  <div><span>IF IT STALLS</span><p>5–10 seconds is normal on the 4B model; the clock pauses while it works. Keep narrating. If Ollama is unloaded, open the saved round from Recent work.</p></div>
                 </div>
               </article>
               <article class="demo-beat">
@@ -2020,7 +2061,7 @@
                   <div><span>SHOW</span><p>A 10–20 second closing take, or skip it and show Delivery omitted with the other four weights rescaled.</p></div>
                   <div><span>SAY</span><p>“The take is transcribed once and its words join the same argument review. Python measures the signals; the coach writes the drills.”</p></div>
                   <div><span>POINT AT</span><p>§04 C: transcribe → signals → coach, and the required <code>content_reviewable</code> gate.</p></div>
-                  <div><span>IF IT STALLS</span><p>Mic or Whisper trouble? Play <code>docs/demo.webm</code> and explain the path. Warm the ~1.5 GB speech model before the talk. Audio is discarded unless retention is chosen.</p></div>
+                  <div><span>IF IT STALLS</span><p>Mic or Whisper trouble? Open the saved verdict and explain the path. Warm the ~1.5 GB speech model before the talk. Audio is discarded unless retention is chosen.</p></div>
                 </div>
               </article>
               <article class="demo-beat">
@@ -2038,9 +2079,9 @@
               <p>
                 <b>Warm the slow paths.</b> Check <code>GET /api/health</code> for the model and
                 <code>transcription: ready</code>, and call <code>/api/model/warm</code> (the app also
-                warms on load). Keep <code>docs/demo.webm</code> open as the fallback. If a live call
-                misbehaves, switch to the recording and keep talking about the pipeline — the
-                architecture is the achievement, not the speed of this laptop's CPU.
+                warms on load). Keep the saved round and the §00 screenshots open as the fallback.
+                If a live call misbehaves, open the saved verdict and keep talking about the pipeline
+                — the architecture is the achievement, not the speed of this laptop's CPU.
               </p>
             </div>
           </div>
@@ -2077,7 +2118,7 @@
                   Expected: 23–33 tokens/s on the local 4B model and 3–6 serial calls per turn, so
                   the first text can take several seconds while the clock pauses. Say: “This wait is
                   the review-first design — the draft is checked before it ships.” After about
-                  20 seconds, switch to the recorded round and keep explaining the stages. Never
+                  20 seconds, open the saved round and keep explaining the stages. Never
                   sit in silence.
                 </p>
               </details>
@@ -2086,7 +2127,7 @@
                 <p>
                   Check <code>curl http://127.0.0.1:11434/api/tags</code> and
                   <code>/api/health?model=...</code>. If it cannot be recovered in a few seconds, say:
-                  “The local model is not loaded right now, so I will show the captured round and
+                  “The local model is not loaded right now, so I will open the saved round and
                   walk the pipeline.” That is an honest, strong answer — not a collapsed demo.
                 </p>
               </details>
@@ -2094,7 +2135,7 @@
                 <summary>Sign-in or Supabase fails.</summary>
                 <p>
                   Browser practice requires a signed-in learner; there is no guest browser mode.
-                  Use the prepared account. If it still fails, show the recorded walkthrough and the
+                  Use the prepared account. If it still fails, open this guide's §00 screenshots and the
                   RLS slide, and say the browser writes to Supabase under row-level security while
                   the API holds no database credential. Do not claim a public demo.
                 </p>
@@ -2104,7 +2145,7 @@
                 <p>
                   Check <code>transcription: ready</code> on <code>/api/health</code>. The first
                   transcription downloads about 1.5 GB, so warm it beforehand. In the room, skip the
-                  take to show the rescaled four-weight score, or play the recording. Both are real
+                  take to show the rescaled four-weight score, or open the saved verdict. Both are real
                   features of the build, not cover stories.
                 </p>
               </details>
@@ -2120,7 +2161,7 @@
               <details class="qa">
                 <summary>Someone challenges a number.</summary>
                 <p>
-                  Cite what was measured and when: 441 backend tests and 45 Playwright tests in the
+                  Cite what was measured and when: 515 backend tests and 50 Playwright tests in the
                   current suite; the fallacy baseline is the 29 Oct 2026 snapshot; the latency
                   figures are modeled, not a fresh end-to-end benchmark after the closing-take
                   change. If you do not know, say what you would measure next. That answer is worth
@@ -2177,7 +2218,7 @@
                   <li>Transcribe a sample file once so the speech model is cached.</li>
                   <li>Sign in with the prepared account; confirm a round saves.</li>
                   <li>Run <code>make test</code> and note the current counts.</li>
-                  <li>Open §08, §06, and the recorded walkthrough in tabs.</li>
+                  <li>Open §08, §06, the saved round, and the §00 screenshots in tabs.</li>
                 </ul>
               </div>
               <div>
@@ -2186,7 +2227,7 @@
                   <li>Ollama serving; API on :8000, web on :5173.</li>
                   <li><code>/api/health</code> shows the model and <code>transcription: ready</code>.</li>
                   <li>Mic tested; browser zoom reset; notifications off.</li>
-                  <li>Recording open in a tab as the fallback.</li>
+                  <li>Saved round and §00 screenshots open in a tab as the fallback.</li>
                   <li>Water within reach. You will be talking for twelve minutes.</li>
                 </ul>
               </div>
@@ -2214,7 +2255,7 @@
 
         <footer class="footer">
           <p><b>VERDICT / PROJECT GUIDE</b> · A map, not an API reference. The source code is the source of truth.</p>
-          <p>Guide refreshed against the working tree on 16 Nov 2026. The current suite is 441 backend tests and 45 Playwright tests. Evaluation figures are the last measured snapshot from 29 Oct 2026.</p>
+          <p>Guide refreshed against the working tree on 22 Nov 2026. The current suite is 515 backend tests and 50 Playwright tests. Evaluation figures are the last measured snapshot from 29 Oct 2026. Screenshots come from a real signed-in session and are reused from the README. Companion docs in the repository: <code>README.md</code> and <code>docs/ARCHITECTURE.md</code>.</p>
         </footer>
       </main>
     </div>

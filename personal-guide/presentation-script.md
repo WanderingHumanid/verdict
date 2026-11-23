@@ -66,7 +66,7 @@ Start with: *"I'll show the loop once, then we can open whatever you want."*
 
 **Archive and rank.** "And this last bit is the rank. It's *my* rank, against *my* own saved rounds, and only the ones that scored the same dimensions. So it's not a leaderboard. I can't see anyone else's scores, and a short round doesn't get compared with a full one."
 
-**If it runs slow:** "That pause is real — it's doing several serial calls on CPU. Not a hang. If it takes too long, I'll switch to the recording and we'll keep talking about what's happening." After about 20 seconds, switch to `docs/demo.webm`. Never sit in silence.
+**If it runs slow:** "That pause is real — it's doing several serial calls on CPU. Not a hang. If it takes too long, I'll open the saved verdict and we'll keep talking about what's happening." After about 20 seconds, open the saved round in the archive, or the real screenshots in the guide's §00 gallery. Never sit in silence.
 
 ### Close (11:00–12:00)
 
@@ -104,7 +104,7 @@ Start with: *"I'll show the loop once, then we can open whatever you want."*
 
 ### The evidence — and the bad number (7:00–8:30)
 
-> "Thanks [A]. So how do we know any of this works? 441 backend tests, 45 browser tests, both Docker images build. Good.
+> "Thanks [A]. So how do we know any of this works? 515 backend tests, 50 browser tests, both Docker images build. Good.
 >
 > But the number I want you to remember is a bad one. Our fallacy detector — the thing that spots straw men and slippery slopes — is right 73 to 78 percent of the time on our labelled set, but it only catches 35 to 45 percent of the fallacies that are actually there. It misses most of the hard ones. That's a real weakness, and I'd rather tell you than have you find it.
 >
@@ -126,11 +126,11 @@ Start with: *"I'll show the loop once, then we can open whatever you want."*
 
 Two minutes, your own voice, covers the whole project. Expand your part, skim the rest.
 
-**A:** "I built Verdict, a debate coach that runs locally. Here's why: you finish a debate, you get a number, nobody tells you what to fix. So we built a practice room — it argues with you, checks its own draft, scores what it can and plans what to drill. React in the browser, Python and FastAPI on the server, Supabase for data, Ollama for the model. A turn goes guard, memory, planner, draft, verify — the model writes, Python decides if it ships. The judge is 30/20/20/15/15 in code. [Show a round, or the recording.] 441 backend tests, 45 browser tests — but fallacy recall's only 35 to 45 percent, and there's no deployment or outcome study. It runs, it's engineered, and the limits are ours to name."
+**A:** "I built Verdict, a debate coach that runs locally. Here's why: you finish a debate, you get a number, nobody tells you what to fix. So we built a practice room — it argues with you, checks its own draft, scores what it can and plans what to drill. React in the browser, Python and FastAPI on the server, Supabase for data, Ollama for the model. A turn goes guard, memory, planner, draft, verify — the model writes, Python decides if it ships. The judge is 30/20/20/15/15 in code. [Show a round, or the saved verdict.] 515 backend tests, 50 browser tests — but fallacy recall's only 35 to 45 percent, and there's no deployment or outcome study. It runs, it's engineered, and the limits are ours to name."
 
 **B:** "Verdict's a local debate coach, but the interesting bit isn't which model it uses — it's where the control lives. The browser never calls the model. Python checks who you are, validates, rate-limits, then calls Ollama. A turn is five stages: guard, memory, planner, draft, verifier, with two repairs and a neutral fallback. Review fans into rubric, fallacy and counterpoint branches with schema retries and disclosed gaps. The judge is deterministic — 30/20/20/15/15, rescaled when a dimension's missing. Data sits in Supabase under row-level security; Python has no database key. That's a bounded workflow, not an autonomous agent."
 
-**C:** "Verdict's a local debate coach — live opponent, review, weighted verdict, spoken closing, four-week plan. What I'd leave you with is the honesty. 441 backend tests, 45 browser tests, both images build. Our fallacy detector is right 73 to 78 percent of the time but catches only 35 to 45 percent of what's there — that's our weak spot. Latency's real too: 23 to 33 tokens a second on CPU, several calls per turn; moving the plan refresh off the scorecard path cut the modeled wait from about 80 to 31 seconds. No deployment, no monitoring, no outcome study. Next: deployment, shared rate limiting, better recall."
+**C:** "Verdict's a local debate coach — live opponent, review, weighted verdict, spoken closing, four-week plan. What I'd leave you with is the honesty. 515 backend tests, 50 browser tests, both images build. Our fallacy detector is right 73 to 78 percent of the time but catches only 35 to 45 percent of what's there — that's our weak spot. Latency's real too: 23 to 33 tokens a second on CPU, several calls per turn; moving the plan refresh off the scorecard path cut the modeled wait from about 80 to 31 seconds. No deployment, no monitoring, no outcome study. Next: deployment, shared rate limiting, better recall."
 
 ---
 
@@ -143,7 +143,7 @@ A moderates: repeat the question, name the person, keep it under 45 seconds.
 | Architecture, "agentic", graphs | B | "Bounded workflow. Narrow roles, deterministic control — no agents running off doing their own thing." |
 | Model, local, streaming, voice | B / A | "Qwen 3.5 4B by default. We tried Gemma — slower here. And no, the chunks aren't real streaming: the draft's checked first, then replayed." |
 | Scoring, weights, rank | B / C | "30/20/20/15/15, done in code. The rank's against my own past rounds, not other people's." |
-| Tests, recall, latency | C | "441 backend, 45 browser. Fallacy recall 35 to 45 percent — that's the weak spot." |
+| Tests, recall, latency | C | "515 backend, 50 browser. Fallacy recall 35 to 45 percent — that's the weak spot." |
 | Data, privacy, RLS, audio | C | "RLS scopes every row to the learner; Python has no DB key. Audio's deleted unless you keep it." |
 | What's missing, production | C | "No deployment, no monitoring, no outcome study — those are the next steps." |
 | "Walk me through a turn", any screen | A | "I've got this." |
@@ -153,11 +153,13 @@ A moderates: repeat the question, name the person, keep it under 45 seconds.
 
 ## 7. Numbers to know cold
 
-**2** apps · **10** HTTP routes + 1 voice socket · **5** graphs · **5** review criteria · **qwen3.5:4b** default · **30/20/20/15/15** · **441** backend + **45** browser tests · fallacy **73.7–77.8% precision / 35–45% recall** · **23–33 tokens/s**, ~80 s → **31 s** modeled wait · rank is **personal, like-for-like, under RLS**.
+**2** apps · **12** HTTP routes + 1 voice socket · **5** graphs · **5** review criteria · **qwen3.5:4b** default · **30/20/20/15/15** · **515** backend + **50** browser tests · fallacy **73.7–77.8% precision / 35–45% recall** · **23–33 tokens/s**, ~80 s → **31 s** modeled wait · rank is **personal, like-for-like, under RLS**.
+
+**Saved round if the live demo stalls:** the school phone ban against the Skeptic, **78/100 on 4 of 5 dimensions**, **1st of 18** like-for-like rounds. Reopen it from Recent work or the archive, and use the real captures in `personal-guide/screenshots/` as the last resort.
 
 ## 8. If things go sideways
 
-- **Model's slow or dead:** A switches to `docs/demo.webm` and keeps talking through what's happening. B and C stay in their lanes.
+- **Model's slow or dead:** A opens the saved round in the archive, or the real screenshots in the guide's §00 gallery, and keeps talking through what's happening. B and C stay in their lanes.
 - **Someone's missing:** the other two use their solo spines and split the missing minutes.
 - **Slot cut to 6 minutes:** A 30 s → B 90 s → A demo 2 min → C 90 s → A close 30 s.
 - **Hostile question:** repeat it, answer directly, name the file or number, state the limit. Don't defend past the evidence.

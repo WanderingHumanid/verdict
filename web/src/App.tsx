@@ -1181,11 +1181,15 @@ export default function App() {
   useEffect(() => {
     // The affirmative (For) side opens. When the learner chose Against, the
     // opponent is For and makes the opening statement; otherwise the learner
-    // gets the first turn.
-    if (view === "arena" && sessionId > 0 && messages.length === 0 && position === "against") {
+    // gets the first turn. With the voice room open the socket owns that
+    // opening — firing the typed one too would commit two opening statements.
+    if (
+      view === "arena" && sessionId > 0 && messages.length === 0
+      && position === "against" && !voiceOpen
+    ) {
       void requestOpponentReply([], null);
     }
-  }, [view, sessionId, position]);
+  }, [view, sessionId, position, voiceOpen]);
 
   // A restored transcript can end on the learner's turn when the tab closed
   // mid-reply. Ask the opponent to finish that turn once, instead of leaving it
@@ -2878,7 +2882,7 @@ export default function App() {
             <header className="arena-header">
               <button className="arena-brand" onClick={returnHome} aria-label="Return home"><span className="brand-mark"><BookOpenText size={16} /></span><span>VERDICT<span className="brand-period">.</span></span></button>
               <div className="arena-session"><span>{continuation ? "CONTINUED REHEARSAL" : "LIVE REHEARSAL"}</span><i /> <span>ACT / {String(sessionId).slice(-4).padStart(4, "0")}</span></div>
-              <div className="arena-header-actions"><button className="voice-open-button" onClick={() => setVoiceOpen(true)} aria-label="Open voice debate" aria-haspopup="dialog"><Mic size={14} /> Voice</button><button className="pause-button" type="button" onClick={returnHome} title="Save this round and return home. Resume it from your dashboard.">Save &amp; leave</button><button className={`end-button${confirmEnd ? " armed" : ""}`} onClick={requestEndSession}>{confirmEnd ? "Tap again to finish" : "Finish & review"} <X size={15} /></button></div>
+              <div className="arena-header-actions"><button className="voice-open-button" onClick={() => setVoiceOpen(true)} disabled={streaming} title={streaming ? "Wait for the reply to finish, then open voice." : "Open voice debate"} aria-label="Open voice debate" aria-haspopup="dialog"><Mic size={14} /> Voice</button><button className="pause-button" type="button" onClick={returnHome} title="Save this round and return home. Resume it from your dashboard.">Save &amp; leave</button><button className={`end-button${confirmEnd ? " armed" : ""}`} onClick={requestEndSession}>{confirmEnd ? "Tap again to finish" : "Finish & review"} <X size={15} /></button></div>
             </header>
 
             {voiceOpen && (

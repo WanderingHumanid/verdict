@@ -290,8 +290,16 @@ class ChallengeResponse(BaseModel):
 
 
 class PresentationResponse(BaseModel):
+    """The delivery evidence the judge receives with a review.
+
+    Only the judge consumes this model, and it reads the transcript and the
+    report, never the segments. An archived take is stored without its
+    timestamped segments, so a re-score from the archive carries an empty
+    list; requiring segments here would make every archived re-judge fail.
+    """
+
     transcript: str = Field(min_length=1, max_length=8000)
-    segments: list[PresentationSegment] = Field(min_length=1, max_length=60)
+    segments: list[PresentationSegment] = Field(default_factory=list, max_length=60)
     signals: DeliverySignals
     report: PresentationReport
     retained: bool = False
