@@ -52,7 +52,11 @@ Everything below was re-run or re-read today, not copied from old docs.
 **Known weak spots — say them yourself before a judge finds them:**
 1. **Fallacy recall 35–45%** (precision 73.7–77.8%) on 50 author-labelled snippets, one model, three runs. It catches ad hominem reliably and misses most straw man / slippery slope / circular reasoning. Conservative by design: a missed flag beats a false accusation. This is the weakest measured part.
 2. **No public deployment, no monitoring.** Docker images build; hosted-provider routing works; nobody has hosted it.
-3. **Latency is real.** ~23–33 tokens/s on this laptop; a full review wait measured at ~31 s (down from ~80 s after moving the plan refresh off the critical path). "Streaming" in the typed room is verify-then-replay, not token streaming.
+3. **Latency is real but was overstated.** Re-measured 23 Nov with the model fully in VRAM:
+   **~48–51 tok/s decode**, ~2,300 tok/s prefill on a 2.9k-token prompt (the old 23–33 figure was
+   VRAM contention; see §6). Full scorecard wait re-measured today: **~17 s** (was 31.1 s in
+   November, 80.2 s originally); the deterministic judge itself takes 6 ms.
+   "Streaming" in the typed room is verify-then-replay, not token streaming.
 4. **No outcome study.** Nothing measures whether learners actually improve. The scores are arithmetic over model estimates.
 5. Delivery review is transcript-based: pace, fillers, pauses, repeats. **No emotion, confidence, pitch, or prosody** (`ser_lite.py` is a disabled stub — never claim emotion detection).
 6. Refresh mid-debate lands on the home page (no hash-addressable arena). **Never refresh during the demo.** Use the resume banner if it happens.
@@ -131,7 +135,7 @@ That is honest (you did build it), keeps the room moving, and doesn't pretend th
    weak spots. The model may only write drills inside those spots; a verifier rejects invented
    weaknesses or scores, and a deterministic fallback ships if the draft can't be grounded."
 
-**Do NOT attempt live in a 5-minute slot:** a fresh full review (~31 s wait), recording a closing
+**Do NOT attempt live in a 5-minute slot:** a fresh full review (~17 s wait), recording a closing
 take, or voice mode. Show the saved delivery section inside the verdict instead, and offer voice
 as a Q&A demo if there's time and the room is quiet.
 
@@ -265,7 +269,8 @@ caveats) are in the guide's §06 question bank — the IDs below match it. Study
 > contract; 50 Playwright tests cover the browser flows against a mocked API. Then small
 > hand-labelled evaluation sets: 50 fallacy snippets with precision/recall across three runs, a
 > tactic tuning set plus a held-out check, and latency measurements — the scorecard wait fell
-> from 80 to 31 seconds after we moved the plan refresh off the critical path. The limits of that
+> from 80 to 31 seconds after we moved the plan refresh off the critical path — and a fresh run
+> this week with clean GPU memory measures the full review at about 17 seconds. The limits of that
 > evidence: small sets, one author's labels, one machine. No learner-outcome study yet."
 
 **Wildcards worth one breath each:**
@@ -281,6 +286,22 @@ A judge forgives a boundary; they never forgive a bluff.
 ---
 
 ## 6. Demo-day checklist (do this the morning of, and once the night before)
+
+**GPU hygiene — the single biggest performance lever (measured 23 Nov):**
+Your 4B model decodes at **~48–51 tok/s when fully resident in VRAM**, but Ollama silently
+offloads to CPU when another process holds GPU memory — decode then collapses to **10–13 tok/s**
+(reproduced live: an orphaned runner holding 4 GB caused exactly this). The old 23–33 tok/s figure
+in the docs was a VRAM-contention measurement, not the model's real speed.
+- Close **Discord** (it holds ~350 MiB of VRAM), GPU-heavy browser tabs, and anything else 3D.
+- Check before the talk: `nvidia-smi --query-gpu=memory.used --format=csv` — you want well under
+  1.5 GB used before the model loads (the model needs ~3.3 GB of the 6 GB).
+- After the first turn, verify full placement: `curl -s localhost:11434/api/ps` — `size_vram`
+  should equal `size` (~3.3 GB). If it doesn't, something is eating VRAM; close it and
+  `ollama stop qwen3.5:4b`, then send one turn to reload.
+- Laptop **plugged in**, performance/power mode (not battery saver).
+- The prompt cache **does work** on Ollama 0.32.15 (the guide's old "SWA defeats the cache" note
+  is outdated): an identical repeat prompt prefills in 0.06 s. Rehearsing the same demo turn
+  repeatedly is therefore cheap — another reason to paste a prepared argument.
 
 ```bash
 # 1. Start the stack (three terminals, or use make)
@@ -317,7 +338,7 @@ curl -s http://127.0.0.1:8000/api/health   # want: "status": "ready"
 **8** fallacy types · **5** counterpoint styles · **3** personas · **3** pressure levels ·
 weights **30/20/20/15/15** · **515** backend + **50** browser tests ·
 fallacy **73.7–77.8% precision / 35–45% recall** (50 snippets, 3 runs, qwen3.5:4b) ·
-**~23–33 tokens/s** · scorecard wait **80.2 s → 31.1 s** (measured; closing-take flow not re-benchmarked) ·
+**~48–51 tokens/s** (full VRAM, re-measured 23 Nov) · scorecard wait **80.2 s → 31.1 s → ~17 s** ·
 context budget **~3,400 tokens**, opening pinned, **3** recalled turns · review window **32** turns,
 decline above **200** · repairs capped at **2**, follow-ups at **2** ·
 rate limits **60 req/min per IP, 12 model calls/min per learner** ·
@@ -342,7 +363,7 @@ duplicate the demo — one screenshot per slide max.
    (reviser ×2 | fallback). One line: "The model writes; Python decides what ships." Call out
    that control flow is code, not model choice.
 5. **Evidence + the honest number.** 515 + 50 tests; the fallacy precision/recall table; the
-   80→31 s latency win. Owning the weak number on a slide is a strength signal, not a weakness.
+   80→31→17 s latency win. Owning the weak number on a slide is a strength signal, not a weakness.
 6. **Limits + next steps.** No deployment/monitoring/outcome study; next: hosted provider path,
    recall work, shared rate limits. Close with the thesis line.
 

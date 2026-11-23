@@ -108,7 +108,7 @@ Start with: *"I'll show the loop once, then we can open whatever you want."*
 >
 > But the number I want you to remember is a bad one. Our fallacy detector — the thing that spots straw men and slippery slopes — is right 73 to 78 percent of the time on our labelled set, but it only catches 35 to 45 percent of the fallacies that are actually there. It misses most of the hard ones. That's a real weakness, and I'd rather tell you than have you find it.
 >
-> Latency's honest too. On this laptop the model does about 23 to 33 tokens a second, and its attention setup kills the prompt cache, so every turn pays for several calls. We moved the plan refresh off the scorecard path and got the modeled wait from around 80 seconds down to 31."
+> Latency's honest too — and we re-measured it this week. With the GPU's memory kept clear, the model does about 50 tokens a second; the older 23-to-33 figure was other apps sharing the GPU, which quietly pushes the model onto the CPU. So: close Discord before a demo. We moved the plan refresh off the scorecard path and got the modeled wait from around 80 seconds down to 31 — and this week's re-measurement with clean GPU memory puts the full review at about 17 seconds."
 
 ### Data, privacy, honest limits (8:30–10:00)
 
@@ -130,7 +130,7 @@ Two minutes, your own voice, covers the whole project. Expand your part, skim th
 
 **B:** "Verdict's a local debate coach, but the interesting bit isn't which model it uses — it's where the control lives. The browser never calls the model. Python checks who you are, validates, rate-limits, then calls Ollama. A turn is five stages: guard, memory, planner, draft, verifier, with two repairs and a neutral fallback. Review fans into rubric, fallacy and counterpoint branches with schema retries and disclosed gaps. The judge is deterministic — 30/20/20/15/15, rescaled when a dimension's missing. Data sits in Supabase under row-level security; Python has no database key. That's a bounded workflow, not an autonomous agent."
 
-**C:** "Verdict's a local debate coach — live opponent, review, weighted verdict, spoken closing, four-week plan. What I'd leave you with is the honesty. 515 backend tests, 50 browser tests, both images build. Our fallacy detector is right 73 to 78 percent of the time but catches only 35 to 45 percent of what's there — that's our weak spot. Latency's real too: 23 to 33 tokens a second on CPU, several calls per turn; moving the plan refresh off the scorecard path cut the modeled wait from about 80 to 31 seconds. No deployment, no monitoring, no outcome study. Next: deployment, shared rate limiting, better recall."
+**C:** "Verdict's a local debate coach — live opponent, review, weighted verdict, spoken closing, four-week plan. What I'd leave you with is the honesty. 515 backend tests, 50 browser tests, both images build. Our fallacy detector is right 73 to 78 percent of the time but catches only 35 to 45 percent of what's there — that's our weak spot. Latency's real too: about 50 tokens a second with the model fully on the GPU — the older 23-to-33 figure was VRAM contention — and several calls per turn; moving the plan refresh off the scorecard path cut the modeled wait from about 80 to 31 seconds, and a fresh run this week measures about 17. No deployment, no monitoring, no outcome study. Next: deployment, shared rate limiting, better recall."
 
 ---
 
@@ -153,7 +153,7 @@ A moderates: repeat the question, name the person, keep it under 45 seconds.
 
 ## 7. Numbers to know cold
 
-**2** apps · **12** HTTP routes + 1 voice socket · **5** graphs · **5** review criteria · **qwen3.5:4b** default · **30/20/20/15/15** · **515** backend + **50** browser tests · fallacy **73.7–77.8% precision / 35–45% recall** · **23–33 tokens/s**, ~80 s → **31 s** modeled wait · rank is **personal, like-for-like, under RLS**.
+**2** apps · **12** HTTP routes + 1 voice socket · **5** graphs · **5** review criteria · **qwen3.5:4b** default · **30/20/20/15/15** · **515** backend + **50** browser tests · fallacy **73.7–77.8% precision / 35–45% recall** · **~50 tokens/s** (full VRAM, re-measured 23 Nov; 10–13 under VRAM contention), ~80 s → 31 s → **~17 s** review wait (re-measured 23 Nov) · rank is **personal, like-for-like, under RLS**.
 
 **Saved round if the live demo stalls:** the school phone ban against the Skeptic, **78/100 on 4 of 5 dimensions**, **1st of 18** like-for-like rounds. Reopen it from Recent work or the archive, and use the real captures in `personal-guide/screenshots/` as the last resort.
 

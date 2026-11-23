@@ -50,3 +50,35 @@ Reading:
 - Scope: a signed-in learner with a saved review. Guests never ran the plan
   refresh, so their scorecard path was already review + judge.
 - One machine, one quantization, three runs. Re-run before quoting elsewhere.
+
+## Re-measurement, 23 November 2026 — clean VRAM
+
+Same fixture, same Ollama 0.32.15, same command with `--runs 2`. The difference
+is device placement: before this run, an orphaned `llama-server` held ~4 GB of
+VRAM, and `/api/ps` showed only 111 MB of the 3.3 GB model resident on the GPU —
+decode measured **10–13 tok/s**. After killing the orphan and reloading, the
+model was **100% VRAM-resident** and decode measured **48–51 tok/s** (prefill
+~2,300 tok/s on a 2.9k-token prompt; an identical repeat prompt hit the prompt
+cache at 0.06 s, so the older "SWA defeats the cache" reading does not hold on
+this stack). The 7 November figures above were almost certainly taken under
+similar VRAM contention; they were never profiled for device placement.
+
+| Stage | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Review, old caps | 18,096 ms | 19,923 ms |
+| Review, new caps | 17,579 ms | 16,746 ms |
+| Deterministic judge | 6 ms | — |
+| Plan refresh (background) | 25,478 ms | — |
+
+Modeled scorecard wait: **~17.2 s** (review + judge), versus 31.1 s on
+7 November and 80.2 s before the plan refresh moved off the critical path.
+
+Notes:
+
+- The plan refresh fell back to the deterministic plan in this run (the
+  groundedness verifier rejected the draft) — the fallback path working as
+  designed, off the scorecard's critical path.
+- Practical rule for demos: keep other GPU apps closed (Discord alone holds
+  ~350 MiB), verify `size_vram == size` in `/api/ps` after the first turn, and
+  keep the laptop plugged in. VRAM contention is a silent 4× slowdown.
+- Two runs, one machine, one quantization. Re-run before quoting elsewhere.

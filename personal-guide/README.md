@@ -44,6 +44,8 @@ The same questions across every module are deliberate: **what → where → how 
 
 ## Notes
 
+- **23 November re-measurement:** with the model fully resident in VRAM, `qwen3.5:4b` decodes at ~48–51 tokens/s (not the earlier 23–33, which was VRAM contention offloading the model to CPU — reproduced at 10–13 tokens/s with an orphaned runner holding 4 GB). The prompt cache works on Ollama 0.32.15; the old "SWA defeats the cache" note is outdated. A fresh scorecard run measures the full review at ~17 s (was 31 s). Close Discord and other GPU apps before demoing; details in `final-round-briefing.md` §6 and `../ai-backend/evals/scorecard_measurement.md`.
+
 - The search box and layer filters narrow the 21 module cards; the expand-all control opens the visible set.
 - The question bank has its own search, topic filters, a **Must know** filter, and an expand-all control. Its 57 questions cover architecture, memory and context, injection, hallucination and reliability, models and voice, scoring, trade-offs, and backend/operations.
 - Module status is stated in words (Works, Partial, Watch), not colour alone.

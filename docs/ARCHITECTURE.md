@@ -219,7 +219,7 @@ The repository ships three small hand-labelled sets, each with its own scoring s
 
 The fallacy set is the most useful baseline. On `qwen3.5:4b`, three runs measured 73.7 to 77.8% precision and 35.0 to 45.0% recall. The detector is conservative: a missed fallacy is preferred to a false accusation. That is still weak recall, and it is the weakest measured part of the analysis.
 
-A scorecard timing run measured the complete review wait falling from 80.2 s to 31.1 s after the practice-plan refresh moved off the critical path. The closing-take flow has since removed a second full analysis pass, but no fresh end-to-end benchmark has been taken for that change.
+A scorecard timing run measured the complete review wait falling from 80.2 s to 31.1 s after the practice-plan refresh moved off the critical path. A re-run on 23 November 2026 (Ollama 0.32.15, model fully resident in VRAM) measured the complete review at about 17 s and the deterministic judge at 6 ms; the earlier figures were taken under VRAM contention, which offloads most of the model to CPU. The closing-take flow also removes a second full analysis pass; its end-to-end total has not been separately benchmarked.
 
 None of these numbers measure learning or coaching quality. They measure agreement on small labelled sets and one machine's latency.
 
