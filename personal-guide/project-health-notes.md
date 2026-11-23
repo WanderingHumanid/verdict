@@ -6,6 +6,12 @@ the briefing is what you read from your phone on the day.
 
 ## Verified working
 
+- **Deployment verified 23 Nov** — the arena, review, judge and plan were exercised end-to-end
+  through the built nginx image, with a real Supabase token and the real Ollama model (10/10
+  checks), and again against a hosted OpenAI-compatible configuration in `json_object` mode
+  (10/10, including the `json_validate_failed` retry). Supabase persistence was exercised
+  under real RLS (9/9). Details and the remaining configuration steps:
+  `deployment-verification.md`.
 - 515 backend tests pass (`uv run pytest`), zero failures — including two regression tests added
   on 23 Nov. They use deterministic model fakes — no Ollama needed.
 - 50 Playwright browser tests pass (`npm run test:e2e`), mocked API — full flows including a

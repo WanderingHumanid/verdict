@@ -63,6 +63,13 @@ services:
       SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
       SUPABASE_JWT_ISSUER: ${SUPABASE_JWT_ISSUER:-}
       # Transcription ships with the image; these only tune the speech model.
+      # On a small host, set STT_PROVIDER=hosted with STT_API_BASE/STT_API_KEY
+      # (or reuse OPENAI_BASE_URL/OPENAI_API_KEY) so a closing take never
+      # downloads the 1.5 GB model into the instance.
+      STT_PROVIDER: ${STT_PROVIDER:-local}
+      STT_API_BASE: ${STT_API_BASE:-}
+      STT_API_KEY: ${STT_API_KEY:-}
+      STT_API_MODEL: ${STT_API_MODEL:-whisper-large-v3-turbo}
       STT_MODEL: ${STT_MODEL:-distil-large-v3.5}
       STT_DEVICE: ${STT_DEVICE:-cpu}
       STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-}

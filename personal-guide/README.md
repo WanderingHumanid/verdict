@@ -42,6 +42,9 @@ You can also open `index.html` directly in a browser; there is no build step, no
   the bottom. This is what you read on the day; section 08 above is the older 12-minute plan.
 - `project-health-notes.md` — the verified audit: what works, the five bugs fixed on 23 Nov,
   the latency/VRAM story, known issues, and the two-day rehearsal plan. Reference, not script.
+- `deployment-verification.md` — what was actually tested against the deployed build (arena,
+  verdict, RLS persistence, hosted-provider retry) and the exact deployment configuration still
+  required. Read this before promising a public demo.
 
 ## How to use it
 
