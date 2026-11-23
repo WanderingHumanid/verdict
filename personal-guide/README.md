@@ -36,15 +36,24 @@ You can also open `index.html` directly in a browser; there is no build step, no
 | 07 · The language | A plain-word glossary for the jargon. |
 | 08 · The final presentation | A run sheet for the showcase: the thesis, three talk lengths, a nine-beat run of show, nine slides, the demo script, exact lines, a failure playbook, likely questions, and checklists. |
 
+**Two standalone files sit next to this guide:**
+- `final-round-briefing.md` — **the phone script for the actual 5+5+5 day.** Natural spoken
+  lines with on-screen cues, the setup checklist, teammate cards, and a 24-question Q&A bank at
+  the bottom. This is what you read on the day; section 08 above is the older 12-minute plan.
+- `project-health-notes.md` — the verified audit: what works, the five bugs fixed on 23 Nov,
+  the latency/VRAM story, known issues, and the two-day rehearsal plan. Reference, not script.
+
 ## How to use it
 
-For the presentation, start with 08 — it is the run sheet that stitches the rest together. Read the eight-point spine at the top of 06 first, then 00 and 02. Follow the debate-turn flow in 04. Use 03 as the reference you open when someone asks where a feature lives. Read 05 before the questions start; naming a limit yourself is stronger than being caught by it. In 06, use **Must know** first, then search for the topic you expect.
+**On presentation day, read `final-round-briefing.md` from your phone** — it is written to be
+glanced at while you drive the screen. Use this guide (`index.html`) to *study* beforehand:
+start with the eight-point spine at the top of 06, then 00 and 02. Follow the debate-turn flow in 04. Use 03 as the reference you open when someone asks where a feature lives. Read 05 before the questions start; naming a limit yourself is stronger than being caught by it. In 06, use **Must know** first, then search for the topic you expect.
 
 The same questions across every module are deliberate: **what → where → how → used by → what to watch**. That is the level of detail the guide is designed for, not a line-by-line code review.
 
 ## Notes
 
-- **23 November re-measurement:** with the model fully resident in VRAM, `qwen3.5:4b` decodes at ~48–51 tokens/s (not the earlier 23–33, which was VRAM contention offloading the model to CPU — reproduced at 10–13 tokens/s with an orphaned runner holding 4 GB). The prompt cache works on Ollama 0.32.15; the old "SWA defeats the cache" note is outdated. A fresh scorecard run measures the full review at ~17 s (was 31 s). Close Discord and other GPU apps before demoing; details in `final-round-briefing.md` §6 and `../ai-backend/evals/scorecard_measurement.md`.
+- **23 November re-measurement:** with the model fully resident in VRAM, `qwen3.5:4b` decodes at ~48–51 tokens/s (not the earlier 23–33, which was VRAM contention offloading the model to CPU — reproduced at 10–13 tokens/s with an orphaned runner holding 4 GB). The prompt cache works on Ollama 0.32.15; the old "SWA defeats the cache" note is outdated. A fresh scorecard run measures the full review at ~17 s (was 31 s). Close Discord and other GPU apps before demoing; details in `project-health-notes.md` and `../ai-backend/evals/scorecard_measurement.md`.
 
 - The search box and layer filters narrow the 21 module cards; the expand-all control opens the visible set.
 - The question bank has its own search, topic filters, a **Must know** filter, and an expand-all control. Its 57 questions cover architecture, memory and context, injection, hallucination and reliability, models and voice, scoring, trade-offs, and backend/operations.
