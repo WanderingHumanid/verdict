@@ -2,31 +2,48 @@
 
 import asyncio
 import io
+import sys
+import types
 import wave
+from types import SimpleNamespace
 
 import httpx
 
 from app.voice import tts
 
 
-class _Kokoro:
+class _Pocket:
     def __init__(self) -> None:
-        self.voices: dict = {}
         self.calls = 0
+        self.seen: list[dict] = []
 
-    def create(self, text, **_kwargs):
+    def generate(self, text, _prompt_text, samples, rate, *, speed, num_steps):
         self.calls += 1
+        self.seen.append(
+            {"text": text, "rate": rate, "speed": speed, "num_steps": num_steps, "n": len(samples)}
+        )
         if self.calls == 1:
             raise RuntimeError("one bad sentence")
-        return [0.0] * 2400, 24000
+        return SimpleNamespace(samples=[0.0] * 2400, sample_rate=24000)
+
+
+def _write_wav(path, value=16384):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(int(value).to_bytes(2, "little", signed=True) * 1600)
+
+
+def _model_dir(tmp_path):
+    for name in tts.POCKET_MODEL_FILES:
+        (tmp_path / name).write_bytes(b"model")
+    return tmp_path
 
 
 def _engine(tmp_path):
-    model = tmp_path / "kokoro.onnx"
-    voices = tmp_path / "voices.bin"
-    model.write_bytes(b"model")
-    voices.write_bytes(b"voices")
-    return tts.KokoroEngine(str(model), str(voices))
+    return tts.PocketEngine(str(_model_dir(tmp_path)))
 
 
 def _wav(duration_ms: int = 250, rate: int = 24000) -> bytes:
@@ -51,13 +68,13 @@ def _hosted(monkeypatch, **overrides) -> tts.GroqEngine:
 
 def test_a_failed_clip_does_not_disable_later_synthesis(tmp_path):
     engine = _engine(tmp_path)
-    fake = _Kokoro()
+    fake = _Pocket()
 
     async def use_fake():
         return fake
 
     engine._ensure = use_fake
-    engine._voice = lambda _persona: "voice"
+    engine._reference_audio = lambda _persona: ([0.0] * 1600, 16000)
 
     first = asyncio.run(engine.synthesise("A sentence that fails.", "skeptic"))
     second = asyncio.run(engine.synthesise("A sentence that works.", "skeptic"))
@@ -65,13 +82,95 @@ def test_a_failed_clip_does_not_disable_later_synthesis(tmp_path):
     assert first is None
     assert second is not None
     assert second.text == "A sentence that works."
+    assert second.sample_rate == 24000
     assert engine.available is True
+    assert fake.seen[1]["speed"] == tts.VOICES["skeptic"].speed
 
 
-def test_british_profiles_use_british_english():
-    assert tts.VOICES["diplomat"].lang == "en-gb"
-    assert tts.VOICES["strategist"].lang == "en-us"
-    assert tts.VOICES["skeptic"].lang == "en-us"
+def test_persona_reference_voices_resolve_in_order(tmp_path, monkeypatch):
+    _model_dir(tmp_path)
+    _write_wav(tmp_path / "voices" / "eve.wav")
+    _write_wav(tmp_path / "test_wavs" / "bria.wav")
+    override = tmp_path / "custom.wav"
+    _write_wav(override)
+    engine = tts.PocketEngine(str(tmp_path))
+
+    # Default catalogue voice under voices/.
+    assert engine._reference_path("skeptic") == tmp_path / "voices" / "eve.wav"
+    # Env override (a wav path) wins over the default.
+    monkeypatch.setenv("POCKET_VOICE_SKEPTIC", str(override))
+    assert engine._reference_path("skeptic") == override
+    # Env override by bare voice name resolves under voices/.
+    monkeypatch.setenv("POCKET_VOICE_SKEPTIC", "vera")
+    _write_wav(tmp_path / "voices" / "vera.wav")
+    assert engine._reference_path("skeptic") == tmp_path / "voices" / "vera.wav"
+    monkeypatch.delenv("POCKET_VOICE_SKEPTIC")
+    # No catalogue file for the diplomat: the bundled test wav is the fallback.
+    assert engine._reference_path("diplomat") == tmp_path / "test_wavs" / "bria.wav"
+
+
+def test_reference_wav_decodes_to_float_samples(tmp_path):
+    path = tmp_path / "voice.wav"
+    _write_wav(path, value=16384)
+
+    samples, rate = tts._read_reference_wav(path)
+
+    assert rate == 16000
+    assert len(samples) == 1600
+    assert abs(samples[0] - 0.5) < 0.01
+
+
+def test_pocket_config_points_at_the_int8_package_files(tmp_path, monkeypatch):
+    _model_dir(tmp_path)
+    monkeypatch.setenv("POCKET_NUM_THREADS", "3")
+    seen: dict[str, object] = {}
+
+    class FakePocketConfig:
+        def __init__(self, **kwargs):
+            seen["pocket"] = kwargs
+
+    class FakeModelConfig:
+        def __init__(self, **kwargs):
+            seen["model"] = kwargs
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            seen["config"] = kwargs
+
+        def validate(self):
+            return True
+
+    class FakeTts:
+        def __init__(self, config):
+            seen["tts_config"] = config
+
+    module = types.ModuleType("sherpa_onnx")
+    module.OfflineTtsConfig = FakeConfig
+    module.OfflineTtsModelConfig = FakeModelConfig
+    module.OfflineTtsPocketModelConfig = FakePocketConfig
+    module.OfflineTts = FakeTts
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", module)
+
+    engine = tts.PocketEngine(str(tmp_path))
+    loaded = asyncio.run(engine._ensure())
+
+    assert isinstance(loaded, FakeTts)
+    pocket = seen["pocket"]
+    assert pocket["lm_flow"].endswith("lm_flow.int8.onnx")
+    assert pocket["lm_main"].endswith("lm_main.int8.onnx")
+    assert pocket["decoder"].endswith("decoder.int8.onnx")
+    assert pocket["text_conditioner"].endswith("text_conditioner.onnx")
+    assert seen["model"]["provider"] == "cpu"
+    assert seen["model"]["num_threads"] == 3
+
+
+def test_persona_profiles_have_distinct_voices_and_paces():
+    voices = {profile.voice for profile in tts.VOICES.values()}
+    speeds = {profile.speed for profile in tts.VOICES.values()}
+
+    assert voices == {"michael", "eve", "mary", "paul"}
+    assert speeds == {0.94, 1.08, 0.9, 1.0}
+    assert tts.VOICES["diplomat"].speed == 0.9
 
 
 def test_hosted_engine_uses_the_persona_voice_and_returns_a_clip(monkeypatch):
@@ -174,11 +273,18 @@ def test_a_missing_hosted_key_uses_the_browser(monkeypatch):
     assert isinstance(tts.build_engine(), tts.SilentEngine)
 
 
-def test_groq_is_the_automatic_fallback_when_kokoro_files_are_absent(monkeypatch, tmp_path):
+def test_explicit_pocket_mode_never_falls_back_to_hosted(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOICE_TTS", "pocket")
+    monkeypatch.setenv("TTS_API_KEY", "test-key")
+    monkeypatch.setenv("POCKET_TTS_DIR", str(tmp_path / "missing"))
+
+    assert isinstance(tts.build_engine(), tts.SilentEngine)
+
+
+def test_groq_is_the_automatic_fallback_when_pocket_files_are_absent(monkeypatch, tmp_path):
     monkeypatch.setenv("VOICE_TTS", "auto")
     monkeypatch.setenv("TTS_API_KEY", "test-key")
-    monkeypatch.setenv("KOKORO_MODEL", str(tmp_path / "missing.onnx"))
-    monkeypatch.setenv("KOKORO_VOICES", str(tmp_path / "missing.bin"))
+    monkeypatch.setenv("POCKET_TTS_DIR", str(tmp_path / "missing"))
 
     engine = tts.build_engine()
 
@@ -206,4 +312,3 @@ def test_a_long_sentence_is_split_on_words():
 
     assert all(len(group) <= 20 for group in groups)
     assert " ".join(groups) == "one two three four five six seven eight nine ten"
-

@@ -90,6 +90,41 @@ def test_hosted_chat_sends_the_schema_and_reads_the_reply(monkeypatch):
     assert seen["body"]["response_format"]["json_schema"]["schema"]["properties"]
 
 
+def test_hosted_payload_merges_system_messages_to_the_front(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY="sk-test",
+        OPENAI_BASE_URL="https://llm.example/v1",
+        OPENAI_MODEL="test-model",
+    )
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "reply"}}]})
+
+    _transport(handler)
+    # The debate graph's shape: a persona system message, then its private
+    # coaching brief as a second system message. Strict templates (llama.cpp)
+    # reject the second one, so the payload must carry a single leading system.
+    reply = asyncio.run(
+        providers.chat(
+            [
+                {"role": "system", "content": "You are the Skeptic."},
+                {"role": "system", "content": "Private coaching brief."},
+                {"role": "user", "content": "Phones distract students."},
+            ]
+        )
+    )
+    assert reply == "reply"
+    messages = seen["body"]["messages"]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert "You are the Skeptic." in messages[0]["content"]
+    assert "Private coaching brief." in messages[0]["content"]
+    assert messages[1]["content"] == "Phones distract students."
+
+
 def test_hosted_chat_can_use_plain_json_object_mode(monkeypatch):
     _env(
         monkeypatch,
@@ -382,3 +417,33 @@ def test_local_first_can_be_switched_off(monkeypatch):
     _daemon(monkeypatch, ["qwen3.5:4b"])
 
     assert asyncio.run(providers.ensure_provider()) == "openai"
+
+
+def test_a_loopback_endpoint_is_keyless_and_local(monkeypatch):
+    _env(
+        monkeypatch,
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY=None,
+        OPENAI_BASE_URL="http://127.0.0.1:8080/v1",
+        OPENAI_MODEL="verdict-qwen35",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/models"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, json={"data": [{"id": "verdict-qwen35"}]})
+
+    _transport(handler)
+    assert providers.hosted_is_local() is True
+    assert asyncio.run(providers.is_available()) is True
+    assert asyncio.run(providers.list_hosted_models()) == [
+        {
+            "id": "verdict-qwen35",
+            "label": "Verdict Qwen35",
+            "size": None,
+            "parameter_size": None,
+            "quantization": None,
+            "modified_at": None,
+        }
+    ]
+    assert "llama-server" in providers.unavailable_hint()

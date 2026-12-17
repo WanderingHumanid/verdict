@@ -1,9 +1,8 @@
 """Measure a real voice turn, end to end, on the machine that runs the models.
 
-This is not a mock: it synthesises a learner utterance with Kokoro, sends it as
-a 24 kHz WAV over the real ``/ws/voice`` socket, and lets the real
-faster-whisper, guard, planner, qwen3.5:4b and Kokoro do the work. Every number
-in docs/VOICE.md comes from this script.
+This is not a mock: it synthesises a learner utterance with Pocket TTS, sends
+it as a WAV over the real ``/ws/voice`` socket, and lets the real Parakeet STT,
+guard, planner, qwen3.5:4b and Pocket TTS do the work.
 
     .venv/bin/python scripts/voice_bench.py --turns 20 --out ../docs/voice-measurements.json
 
@@ -33,23 +32,30 @@ LEARNER_LINES = [
 ]
 
 
-def synth_turn(text: str, model_dir: Path) -> bytes:
-    """A learner voice, not an opponent voice: different speaker from the persona set."""
-    from kokoro_onnx import Kokoro
-    from kokoro_onnx.config import EspeakConfig
+def synth_turns(texts: list[str], model_dir: Path) -> list[bytes]:
+    """Learner clips in the moderator's voice: not the skeptic opponent's voice.
 
+    One PocketEngine for the whole batch, so the model loads once and stays
+    resident while every clip renders.
+    """
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from app.voice.tts import wav_bytes
+    from app.voice.tts import PocketEngine
 
-    kokoro = Kokoro(
-        str(model_dir / "kokoro-v1.0.onnx"),
-        str(model_dir / "voices-v1.0.bin"),
-        espeak_config=EspeakConfig(
-            data_path="/usr/share/espeak-ng-data", lib_path="libespeak-ng.so.1"
-        ),
-    )
-    samples, rate = kokoro.create(text, voice="af_bella", speed=1.0, lang="en-us")
-    return wav_bytes(samples, rate)
+    engine = PocketEngine(str(model_dir))
+
+    async def render() -> list[bytes]:
+        clips = []
+        for text in texts:
+            clip = await engine.synthesise(text, "moderator")
+            if clip is None:
+                raise RuntimeError(
+                    "Pocket TTS produced no audio; check the model dir and "
+                    "the moderator reference voice (see docs/VOICE.md)."
+                )
+            clips.append(clip.data)
+        return clips
+
+    return asyncio.run(render())
 
 
 async def one_turn(ws, audio: bytes, timeout: float = 90.0) -> dict:
@@ -149,7 +155,7 @@ def summarise(turns: list[dict], keys: tuple[str, ...]) -> dict:
 async def bench(turns: int, url: str, model_dir: Path, timeout: float) -> dict:
     texts = [LEARNER_LINES[index % len(LEARNER_LINES)] for index in range(turns + 1)]
     print(f"Synthesising {len(texts)} learner utterances once…", flush=True)
-    clips = [synth_turn(text, model_dir) for text in texts]
+    clips = synth_turns(texts, model_dir)
     print(f"Clips ready: {sum(len(clip) for clip in clips) // 1024} KiB total", flush=True)
 
     async with websockets.connect(
@@ -223,7 +229,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--turns", type=int, default=20)
     parser.add_argument("--url", default="ws://127.0.0.1:8011/ws/voice")
-    parser.add_argument("--models", default="models/kokoro")
+    parser.add_argument("--models", default="models/pocket-tts")
     parser.add_argument("--out", default="../docs/voice-measurements.json")
     parser.add_argument("--timeout", type=float, default=90.0)
     args = parser.parse_args()

@@ -227,6 +227,7 @@ export function useSpeechInput(options: Options) {
       let vad = vadRef.current;
       if (!vad) {
         vad = await MicVAD.new({
+          model: "legacy",
           baseAssetPath: "/vad/",
           // Keep ONNX's ESM glue bundled by Vite. Point only the binary at
           // public/; using a string base path makes ONNX dynamically import

@@ -25,9 +25,11 @@ from .auth import configured as auth_configured
 from .local_models import DEFAULT_LOCAL_MODEL, LocalModel
 from .providers import (
     ensure_provider,
+    hosted_is_local,
     installed_local_models,
     is_available,
     is_loaded,
+    list_hosted_models,
     local_model,
     model_name,
     unavailable_hint,
@@ -163,6 +165,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
                 return
             await asyncio.sleep(5)
 
+    if os.getenv("VERDICT_HOSTED") == "1":
+        from .cloud import connections
+
+        async with connections():
+            yield
+        return
     warmup = asyncio.create_task(warm_until_loaded()) if WARMUP_ENABLED else None
     yield
     if warmup is not None:
@@ -256,6 +264,8 @@ async def health(model: LocalModel | None = None) -> dict[str, str | bool]:
             "model_available": available,
             "model_loaded": loaded,
             "transcription": "ready" if transcription_available() else "unavailable",
+            "speech_recognition": os.getenv("STT_PROVIDER", "local"),
+            "speech_synthesis": os.getenv("VOICE_TTS", "auto"),
             "laya_available": laya_available(),
         }
 
@@ -287,7 +297,18 @@ async def local_models(request: Request) -> dict[str, object]:
     local = DEPLOYMENT_ENV not in PUBLIC_ENVIRONMENTS and _is_loopback_request(request)
     models: list[dict[str, object]] = []
     hint = ""
-    if local:
+    if os.getenv("VERDICT_HOSTED") == "1":
+        local = False
+    if local and hosted_is_local():
+        # A keyless llama.cpp-style server on this machine is the local model:
+        # list what it reports instead of nagging about Ollama.
+        models = await list_hosted_models()
+        if not models:
+            hint = (
+                "The local model server is not reachable yet. Start it "
+                "(`scripts/dev.ps1` on Windows launches llama-server on port 8080)."
+            )
+    elif local:
         models = await installed_local_models()
         if not models:
             hint = (

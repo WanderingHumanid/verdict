@@ -74,7 +74,7 @@ def test_a_long_debate_is_condensed_before_it_reaches_the_model():
         if message["role"] == "system"
     )
     assert messages[-1]["content"].startswith("<<learner turn")
-    # The bounded context stays well inside the local model's 8192-token window.
+    # The bounded context stays well inside the local model's 16384-token window.
     assert sum(estimate_tokens(message["content"]) for message in messages) < 6000
 
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { API_ORIGIN } from "../../config";
 import { BookOpenText, Clock3, Headphones, Keyboard, Mic, MicOff, Pause, Send, Square, X } from "lucide-react";
 import { VoiceClient, type DeliverySignals, type VoiceDiagnostics, type VoiceEvent } from "../../services/voice-api";
 import { DEFAULT_LOCAL_MODEL, type LocalModel } from "../../services/app-settings";
@@ -100,7 +101,7 @@ function closeMessage(reason: string, code?: number) {
     return reason || "The voice service hit an error. Check the API logs, then reconnect.";
   }
   if (code === 1006) {
-    return "Voice could not reach the API. Check that it is running on port 8000, then reconnect.";
+    return "Voice lost its connection. Reconnect or switch to typed turns.";
   }
   return reason;
 }
@@ -608,8 +609,8 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
         client.close();
         setCanReconnect(true);
         setStatus("closed");
-        setError("The voice service did not answer. Check that the debate API is running, then reconnect.");
-      }, 15000);
+        setError("The voice service did not answer. Reconnect or switch to typed turns.");
+      }, API_ORIGIN.startsWith("https://") ? 60000 : 15000);
     } catch {
       connectionEpochRef.current += 1;
       setCanReconnect(true);

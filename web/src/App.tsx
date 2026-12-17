@@ -997,16 +997,30 @@ export default function App() {
   // a control the learner has already reached (the composer, an input).
   useEffect(() => {
     document.title = VIEW_TITLES[view];
-    const timer = window.setTimeout(() => {
+    let observer: MutationObserver | undefined;
+    const focusHeading = () => {
       const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (active && active !== document.body) {
+        observer?.disconnect();
+        return;
+      }
       const heading = [...document.querySelectorAll<HTMLElement>("h1")]
         .find((element) => element.getClientRects().length > 0);
       if (!heading) return;
+      observer?.disconnect();
       heading.setAttribute("tabindex", "-1");
       heading.focus({ preventScroll: true });
+    };
+    const timer = window.setTimeout(() => {
+      // Auth and lazy screens may still be showing a fallback after the transition.
+      observer = new MutationObserver(focusHeading);
+      observer.observe(document.body, { childList: true, subtree: true });
+      focusHeading();
     }, 260);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
   }, [view]);
 
   useEffect(() => {
@@ -1823,6 +1837,26 @@ export default function App() {
         closing = ((await closingTranscript) ?? closing).trim();
         if (controller.signal.aborted) return;
       }
+      // Score as soon as the score-ready review streams in (ratings +
+      // fallacies merged), instead of waiting for the counterpoints branch
+      // and the archive save. The complete report still lands below and
+      // replaces this one in the UI; the judge does not read counterpoints.
+      let scoringStarted = false;
+      const scoreScoredReport = (scoredReport: AnalysisReport) => {
+        if (scoringStarted || !scoredReport.ratings || controller.signal.aborted) return;
+        scoringStarted = true;
+        analysisClosingRef.current = closing;
+        setAnalysis(scoredReport);
+        void (async () => {
+          let finalDelivery = delivery;
+          if (pendingDelivery) {
+            finalDelivery = await pendingDelivery;
+            if (controller.signal.aborted) return;
+          }
+          if (controller.signal.aborted) return;
+          void runJudge(scoredReport, finalDelivery);
+        })();
+      };
       const report = await streamAnalysis({
         topic: activeTopic,
         learner_position: position,
@@ -1833,7 +1867,9 @@ export default function App() {
         // Show the rubric as soon as it lands, but do not score it yet: the
         // final verdict uses fallacy flags that have not arrived at this point.
         setAnalysis(partial);
-      }, controller.signal, closing || undefined);
+      }, controller.signal, closing || undefined, (scored) => {
+        scoreScoredReport(scored);
+      });
       if (controller.signal.aborted) return;
       analysisClosingRef.current = closing;
       setAnalysis(report);
@@ -1850,14 +1886,8 @@ export default function App() {
         }
       }
       if (controller.signal.aborted) return;
-      // The weighted verdict is deterministic and does not depend on the plan refresh.
-      // Start it first; the slower plan call then runs in the background.
-      let finalDelivery = delivery;
-      if (pendingDelivery) {
-        finalDelivery = await pendingDelivery;
-        if (controller.signal.aborted) return;
-      }
-      if (report.ratings) void runJudge(report, finalDelivery);
+      // Fallback for a stream that never fired the score-ready callback.
+      if (report.ratings) scoreScoredReport(report);
       if (user && recordId && reviewSaved) {
         void updatePlanFromSavedWork();
       } else if (user && recordId) {
@@ -1916,10 +1946,8 @@ export default function App() {
     setJudgeLoading(true);
     setJudgeError("");
     setScoringStopped(false);
-    if (delivery?.transcript.trim()) {
-      setJudge(null);
-      setVerdictRank(null);
-    }
+    // Keep any existing verdict on screen while a re-score runs; the rank
+    // (which depends on the scored dimension count) is refreshed below.
     if (targetRecordId) {
       setVerdictRank(null);
       setVerdictRankLoading(true);

@@ -12,6 +12,7 @@ old "a key means hosted" order.
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -20,12 +21,14 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from . import byok as _byok
+from . import cloud
 from .byok import BYOKConfig
-from .local_models import DEFAULT_LOCAL_MODEL, is_local_model
+from .local_models import DEFAULT_LOCAL_MODEL, is_local_model, model_label
 from .ollama_client import OLLAMA_BASE_URL
 from .ollama_client import list_models as ollama_models
 from .ollama_client import stream_chat as ollama_stream
@@ -149,6 +152,53 @@ def _hosted_base_url() -> str:
     return (configured or DEFAULT_OPENAI_BASE_URL).rstrip("/")
 
 
+def _base_is_loopback() -> bool:
+    """True when the configured endpoint runs on this machine (llama.cpp)."""
+    host = urlparse(_hosted_base_url()).hostname or ""
+    if host in ("localhost", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def hosted_is_local() -> bool:
+    """True for a keyless model server on this machine, e.g. llama-server.
+
+    Such a server needs no API key and is honest to present in Settings as a
+    local model, unlike a hosted endpoint the learner cannot reach directly.
+    """
+    return _byok.active() is None and provider() == "openai" and _base_is_loopback()
+
+
+async def list_hosted_models() -> list[dict[str, Any]]:
+    """Models the configured endpoint reports, in the local picker's shape."""
+    try:
+        async with _client(httpx.Timeout(2)) as client:
+            response = await client.get(f"{_hosted_base_url()}/models", headers=_headers())
+            response.raise_for_status()
+            entries = response.json().get("data", [])
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+        return []
+    models: list[dict[str, Any]] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        model_id = str(entry["id"])
+        models.append(
+            {
+                "id": model_id,
+                "label": model_label(model_id),
+                "size": entry.get("size") if isinstance(entry.get("size"), int) else None,
+                "parameter_size": None,
+                "quantization": None,
+                "modified_at": None,
+            }
+        )
+    return models
+
+
 def _hosted_json_mode() -> str:
     """`json_schema` on OpenAI; `json_object` for providers without schemas."""
     return os.getenv("OPENAI_JSON_MODE", "json_schema").strip().lower() or "json_schema"
@@ -191,6 +241,11 @@ def unavailable_hint() -> str:
             "test the connection there, then try again."
         )
     if provider() == "openai":
+        if _base_is_loopback():
+            return (
+                "The local model server is unavailable. Start it with scripts/dev.ps1 "
+                "(llama-server on port 8080), then try again."
+            )
         return (
             "The hosted model is unavailable. Check OPENAI_API_KEY, OPENAI_BASE_URL, "
             "and OPENAI_MODEL on the API."
@@ -202,7 +257,9 @@ def unavailable_hint() -> str:
     )
 
 
-def _client(timeout: httpx.Timeout) -> httpx.AsyncClient:
+def _client(timeout: httpx.Timeout):
+    if os.getenv("VERDICT_HOSTED") == "1" and not _byok.active() and _transport is None:
+        return cloud.session()
     return httpx.AsyncClient(timeout=timeout, transport=_transport)
 
 
@@ -292,6 +349,28 @@ def _response_error(response: httpx.Response, what: str) -> None:
     logger.warning("Hosted %s failed (%d)%s", what, response.status_code, suffix)
 
 
+def _merge_system_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One leading system message, for strict OpenAI-compatible chat templates.
+
+    The debate graph inserts its private coaching brief as a second system
+    message. Ollama's renderer tolerates that; llama.cpp's Qwen template
+    rejects any system message after the first with a 500 ("System message
+    must be at the beginning"). Merging every system text, in order, into a
+    single leading system message preserves the content and the relative
+    order of everything else. A single leading system message is a no-op.
+    """
+    systems = [message for message in messages if message.get("role") == "system"]
+    if not systems or (
+        len(systems) == 1 and messages and messages[0].get("role") == "system"
+    ):
+        return messages
+    if not all(isinstance(message.get("content"), str) for message in systems):
+        return messages
+    merged = "\n".join(text for text in (m["content"].strip() for m in systems) if text)
+    rest = [message for message in messages if message.get("role") != "system"]
+    return [{"role": "system", "content": merged}, *rest] if merged else rest
+
+
 def _hosted_payload(
     messages: list[dict[str, str]],
     temperature: float,
@@ -299,6 +378,7 @@ def _hosted_payload(
     json_schema: dict[str, Any] | None,
     stream: bool,
 ) -> dict[str, Any]:
+    messages = _merge_system_messages(messages)
     if json_schema is not None:
         json_schema = _inline_schema_refs(json_schema)
         messages = _with_json_instruction(messages, json_schema)
@@ -337,7 +417,7 @@ async def _ollama_chat(
         "stream": False,
         "think": False,
         "keep_alive": "10m",
-        "options": {"temperature": temperature, "num_predict": num_predict, "num_ctx": 8192},
+        "options": {"temperature": temperature, "num_predict": num_predict, "num_ctx": 16384},
     }
     if json_schema is not None:
         payload["format"] = json_schema
@@ -418,6 +498,8 @@ async def stream(
 
 async def is_available() -> bool:
     await ensure_provider()
+    if os.getenv("VERDICT_HOSTED") == "1" and not _byok.active():
+        return bool(_api_key())
     config = _byok.active()
     if config is not None:
         # Trusting the key rather than probing /models: polling it would charge
@@ -425,7 +507,9 @@ async def is_available() -> bool:
         # implement it. Errors surface on the first turn with a clear hint.
         return True
     if provider() == "openai":
-        if not _api_key():
+        # A loopback server (llama.cpp) is keyless by design; probing it is
+        # free, unlike polling a hosted /models route without credentials.
+        if not _api_key() and not _base_is_loopback():
             return False
         try:
             async with _client(httpx.Timeout(5)) as client:

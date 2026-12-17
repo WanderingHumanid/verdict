@@ -23,7 +23,8 @@ BRANCH_ATTEMPTS = 2
 FALLACY_INSTRUCTIONS = (
     "Detect only clear examples of these fallacies: Ad Hominem, Straw Man, False Dilemma, "
     "Slippery Slope, Appeal to Authority, Circular Reasoning, Hasty Generalization, Red Herring. "
-    "Do not force a fallacy label. Every fallacy quote must match a learner turn exactly."
+    "Do not force a fallacy label. Every fallacy quote must match a learner turn exactly. "
+    "Keep each explanation and revision to at most 25 words."
 )
 FALLACY_TASK = "List fallacies with exact quotes, or an empty list. Every schema field is required."
 
@@ -175,6 +176,8 @@ async def rubric_node(state: AnalysisState) -> AnalysisState:
         "instead. "
         "A score of 3 is developing; reserve 5 for consistently strong work. Explain each score "
         "briefly. "
+        "Keep every rating note to at most 18 words, the strength to at most 15 words, and the "
+        "next step to at most 15 words. "
         "Give one short strength and one practical next step when possible.",
         "Score the learner's arguments and coach briefly. Every schema field is required.",
         num_predict=2200,
@@ -231,7 +234,8 @@ async def counter_node(state: AnalysisState) -> AnalysisState:
         CounterBranch,
         request,
         "Return exactly five concise counterarguments: Logical, Evidence-based, Ethical, "
-        "Practical, and Policy, each with one challenge question.",
+        "Practical, and Policy, each with one challenge question. Keep each response to at "
+        "most 35 words and each question to at most 15 words.",
         "Return the five counterarguments. Every schema field is required.",
         num_predict=2000,
     )
@@ -277,25 +281,70 @@ def AnalysisState_request(state: AnalysisState) -> AnalysisRequest:
 
 
 def merge_node(state: AnalysisState) -> AnalysisState:
+    """Score-ready merge of the rubric and fallacy branches.
+
+    The judge scores from ratings and fallacies alone; counterarguments are
+    display content. Keeping them out of this merge lets the verdict stream
+    (and score) as soon as the scoring branches land, instead of waiting for
+    the slowest branch. fold_counterpoints folds the counterpoints in afterwards.
+    """
     from .scrub import scrub_report
 
     merged: dict = {}
     gaps: list[str] = []
     for part in state.get("branch_reports", []):
-        if part.get("report"):
-            merged.update(part["report"])
+        report = part.get("report") or {}
+        if "counterarguments" in report:
+            continue
+        if report:
+            merged.update(report)
         gaps.extend(part.get("gaps", []))
-    if {"ratings", "strengths", "next_steps", "fallacies", "counterarguments"} <= set(merged):
-        try:
-            full = AnalysisReport.model_validate(merged)
-            cleaned, count = scrub_report(full.model_dump())
-            if count:
-                logger.info("Scrubbed %d contact span(s) from analysis report.", count)
-            return {"report": cleaned, "gaps": gaps}
-        except ValidationError as error:
-            gaps.append(f"merge invalid: {_problem(error)}")
+    if {"ratings", "strengths", "next_steps", "fallacies"} <= set(merged):
+        cleaned, count = scrub_report(merged)
+        if count:
+            logger.info("Scrubbed %d contact span(s) from analysis report.", count)
+        return {"report": cleaned, "gaps": gaps}
     partial, _ = scrub_report(merged)
     return {"report": partial or None, "gaps": gaps or ["analysis incomplete"]}
+
+
+def _counterpoints(parts: list[dict]) -> tuple[list[dict] | None, str]:
+    """Pull the counterpoints branch result out of accumulated branch reports."""
+    counterarguments: list[dict] | None = None
+    counter_gap = "counterarguments unavailable"
+    for part in parts:
+        part_report = part.get("report") or {}
+        if "counterarguments" in part_report:
+            counterarguments = part_report["counterarguments"]
+        elif not part_report.get("ratings") and not part_report.get("fallacies"):
+            # A branch with neither scoring payload (the counterpoints branch)
+            # explains its own absence through its gaps.
+            for gap in part.get("gaps", []):
+                if "counterargument" in gap:
+                    counter_gap = gap
+    return counterarguments, counter_gap
+
+
+def fold_counterpoints(
+    report: dict | None, gaps: list[str], parts: list[dict]
+) -> tuple[dict | None, list[str]]:
+    """Fold the counterpoints branch into the score-ready merged report."""
+    from .scrub import scrub_report
+
+    merged: dict = dict(report or {})
+    counterarguments, counter_gap = _counterpoints(parts)
+    if counterarguments is None:
+        return (merged or None), [*gaps, counter_gap]
+    candidate = {**merged, "counterarguments": counterarguments}
+    try:
+        full = AnalysisReport.model_validate(candidate)
+    except ValidationError as error:
+        cleaned, _ = scrub_report(candidate)
+        return (cleaned or None), [*gaps, f"merge invalid: {_problem(error)}"]
+    cleaned, count = scrub_report(full.model_dump())
+    if count:
+        logger.info("Scrubbed %d contact span(s) from analysis report.", count)
+    return cleaned, list(gaps)
 
 
 def build_analysis_graph():
@@ -306,10 +355,15 @@ def build_analysis_graph():
     graph.add_node("counter", counter_node)
     graph.add_node("merge", merge_node)
     graph.set_entry_point("scatter")
-    for branch in ("rubric", "fallacy", "counter"):
+    # The merge (and therefore the streamed score) waits only for the two
+    # branches the judge reads. Counterpoints run to END alongside it and are
+    # folded into the report by the callers once they land.
+    for branch in ("rubric", "fallacy"):
         graph.add_edge("scatter", branch)
         graph.add_edge(branch, "merge")
+    graph.add_edge("scatter", "counter")
     graph.add_edge("merge", END)
+    graph.add_edge("counter", END)
     return graph.compile()
 
 
@@ -331,21 +385,68 @@ async def analyze_with_graph(request: AnalysisRequest) -> tuple[dict | None, lis
     if not any(t.speaker == "learner" for t in request.turns):
         raise ValueError("Add at least one learner argument before requesting analysis.")
     out = await analysis_graph.ainvoke(_analysis_state(request))
-    report = out.get("report")
-    if report and not out.get("gaps"):
+    report, gaps = fold_counterpoints(
+        out.get("report"), list(out.get("gaps", [])), out.get("branch_reports", [])
+    )
+    if report and not gaps:
         try:
             full = AnalysisReport.model_validate(report)
             return full.model_dump(), []
         except ValidationError:
             pass
-    return report, out.get("gaps", ["analysis incomplete"])
+    return report, gaps or ["analysis incomplete"]
 
 
 async def stream_analysis_with_graph(request: AnalysisRequest) -> AsyncIterator[dict]:
-    """Yield the rubric as soon as that branch finishes, then the merged review."""
+    """Yield each branch as it lands, the score-ready review at the merge,
+    and the complete review (with counterpoints) once the last branch lands."""
     if not any(t.speaker == "learner" for t in request.turns):
         raise ValueError("Add at least one learner argument before requesting analysis.")
     from .scrub import scrub_report
+
+    # The graph's merge node sits in the superstep after all three branches,
+    # so waiting for it would keep the score gated on the slowest branch.
+    # Instead the score-ready review is synthesized here from the rubric and
+    # fallacy updates as soon as both have landed; the counterpoints are
+    # folded in when that branch lands. The graph merge still runs (and is
+    # the fallback) but its review is not emitted twice.
+    seen_parts: list[dict] = []
+    merged_report: dict | None = None
+    merged_gaps: list[str] = []
+    score_ready = False
+    folded = False
+
+    def branch_done(key: str, gap_prefix: str) -> bool:
+        return any(
+            key in (part.get("report") or {})
+            or any(gap.startswith(gap_prefix) for gap in part.get("gaps", []))
+            for part in seen_parts
+        )
+
+    def side_events() -> list[dict]:
+        nonlocal merged_report, merged_gaps, score_ready, folded
+        events: list[dict] = []
+        if (
+            not score_ready
+            and branch_done("ratings", "ratings unavailable")
+            and branch_done("fallacies", "fallacies unavailable")
+        ):
+            merged = merge_node({"branch_reports": list(seen_parts)})
+            merged_report = merged.get("report")
+            merged_gaps = list(merged.get("gaps", []))
+            score_ready = True
+            events.append(
+                {"event": "review", "report": merged_report, "gaps": list(merged_gaps)}
+            )
+        if score_ready and not folded:
+            counterarguments, _ = _counterpoints(seen_parts)
+            if counterarguments is not None:
+                folded = True
+                full_report, full_gaps = fold_counterpoints(
+                    merged_report, list(merged_gaps), seen_parts
+                )
+                events.append({"event": "review", "report": full_report, "gaps": full_gaps})
+        return events
 
     async for update in analysis_graph.astream(
         _analysis_state(request), stream_mode="updates"
@@ -353,6 +454,7 @@ async def stream_analysis_with_graph(request: AnalysisRequest) -> AsyncIterator[
         for node, patch in update.items():
             if node == "rubric":
                 parts = patch.get("branch_reports", [])
+                seen_parts.extend(parts)
                 part = next(
                     (p for p in parts if (p.get("report") or {}).get("ratings")),
                     parts[0] if parts else {},
@@ -369,9 +471,58 @@ async def stream_analysis_with_graph(request: AnalysisRequest) -> AsyncIterator[
                     "report": report,
                     "gaps": part.get("gaps", []),
                 }
-            elif node == "merge":
+                for event in side_events():
+                    yield event
+            elif node == "fallacy":
+                parts = patch.get("branch_reports", [])
+                seen_parts.extend(parts)
+                part = next(
+                    (p for p in parts if "fallacies" in (p.get("report") or {})),
+                    parts[0] if parts else {},
+                )
+                report = part.get("report")
+                if report:
+                    report, _ = scrub_report(report)
+                yield {
+                    "event": "fallacies",
+                    "report": report,
+                    "gaps": part.get("gaps", []),
+                }
+                for event in side_events():
+                    yield event
+            elif node == "counter":
+                parts = patch.get("branch_reports", [])
+                seen_parts.extend(parts)
+                part = next(
+                    (p for p in parts if "counterarguments" in (p.get("report") or {})),
+                    parts[0] if parts else {},
+                )
+                report = part.get("report")
+                if report:
+                    report, _ = scrub_report(report)
+                yield {
+                    "event": "counterpoints",
+                    "report": report,
+                    "gaps": part.get("gaps", []),
+                }
+                for event in side_events():
+                    yield event
+            elif node == "merge" and not score_ready:
+                # Fallback if a branch update was somehow missed above.
+                merged_report = patch.get("report")
+                merged_gaps = list(patch.get("gaps", []))
+                score_ready = True
                 yield {
                     "event": "review",
-                    "report": patch.get("report"),
-                    "gaps": patch.get("gaps", []),
+                    "report": merged_report,
+                    "gaps": list(merged_gaps),
                 }
+                for event in side_events():
+                    yield event
+    if score_ready and not folded:
+        # The counterpoints branch failed or never produced one; close the
+        # stream with the folded gaps so the gaps note stays honest.
+        full_report, full_gaps = fold_counterpoints(
+            merged_report, list(merged_gaps), seen_parts
+        )
+        yield {"event": "review", "report": full_report, "gaps": full_gaps}

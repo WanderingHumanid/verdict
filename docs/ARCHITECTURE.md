@@ -14,7 +14,7 @@ Browser (React + Vite, port 5173)
   v
 FastAPI (Python, port 8000)
   |-- Ollama (port 11434) or any OpenAI-compatible API
-  |-- faster-whisper and Kokoro, in process on the CPU
+  |-- Parakeet STT and Pocket TTS (sherpa-onnx), in process on the CPU
   v
 Supabase
   |-- Auth
@@ -80,7 +80,7 @@ After the round, before the verdict, the learner can record or upload a closing 
 
 The delivery path is split so the closing words are analyzed once:
 
-1. `POST /api/presentation/transcribe` transcribes the audio locally with `faster-whisper` and returns timestamped words plus signals: words per minute, filler count, pauses, repetitions, and revisions.
+1. `POST /api/presentation/transcribe` transcribes the audio locally with Parakeet (sherpa-onnx) and returns timestamped words plus signals: words per minute, filler count, pauses, repetitions, and revisions.
 2. The transcript joins the single argument analysis as `closing_statement`.
 3. `POST /api/presentation/coach` receives the already-transcribed segments and signals, without uploading the audio again, and drafts short drills tied to timestamps.
 
@@ -108,8 +108,8 @@ Plans are saved with their drills, and finishing a drill is recorded against the
 The important points:
 
 - Transcription and speech run on this machine. No hosted speech service receives the audio.
-- Voice turns use a smaller `base.en` model for latency. Delivery review uses the accuracy-first `distil-large-v3.5`.
-- Kokoro speech synthesis runs on the CPU, which keeps the GPU free for the language model.
+- Voice turns and delivery review share one Parakeet-TDT-0.6B-v3 int8 recognizer; long recordings decode in silence-delimited chunks of at most 20 s.
+- Pocket TTS speech synthesis runs on the CPU, which keeps the GPU free for the language model.
 - The socket authenticates with the learner's session token and checks the page origin.
 - Voice mode is not full duplex. Barge-in cuts the reply, and the words actually heard are kept.
 

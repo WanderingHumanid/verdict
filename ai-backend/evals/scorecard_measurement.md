@@ -82,3 +82,39 @@ Notes:
   ~350 MiB), verify `size_vram == size` in `/api/ps` after the first turn, and
   keep the laptop plugged in. VRAM contention is a silent 4× slowdown.
 - Two runs, one machine, one quantization. Re-run before quoting elsewhere.
+
+## Re-measurement, 11 December 2026 — llama.cpp flags were the Windows slowdown
+
+The Windows stack (`scripts/dev.ps1`) serves the same Q4_K_M weights with
+llama.cpp (b13171) instead of Ollama. A verdict that took <30 s on the Linux
+setup took >60 s here. A/B/A on raw decode (500-token essays, ~700-token
+prompts, RTX 4050 Laptop) isolated the launch flags:
+
+| llama-server flags | Single | 3 concurrent (each) |
+| --- | ---: | ---: |
+| `-c 65536 -fa on -ctk f16 -ctv f16 -np 4` (`-ngl` default `auto`) | 25.0–25.5 tok/s | 9.8 tok/s |
+| `-c 65536 -fa on -ctk q8_0 -ctv q8_0 -np 4 -ngl all` | 44.8–45.0 tok/s | 19.5–20.7 tok/s |
+
+With a 64k f16 KV pool reserved, `-ngl auto`'s VRAM fitting leaves part of
+the model/KV on the CPU whenever desktop apps share the 6 GiB GPU — the same
+silent partial-residency failure as the November Ollama note above, this time
+caused by the flags rather than an orphan process. Explicit `-ngl all` with
+q8_0 KV keeps the model fully resident deterministically.
+
+End-to-end on a realistic 24-turn fixture (~3.1k-token branch prompts,
+delivery coach concurrent, judge included):
+
+| Configuration | Analysis | Total to final score |
+| --- | ---: | ---: |
+| Old flags, old prompts | 40.8 s | 45.7 s |
+| Fixed flags, old prompts | 16.4 s | 17.6 s |
+| Fixed flags + brevity trims + score-ready streaming | 5.3–8.4 s | 12.5 s warm / 15.0 s cold-ish first run |
+
+The trims: rubric notes ≤18 words (output ~500→~240 tokens), counterpoints
+≤35 words per response (~700→~330), delivery ≤2 drills. The streaming change
+synthesizes the score-ready review from the rubric+fallacy updates instead
+of waiting for the graph merge superstep (which sits behind the slowest
+branch); counterpoints fold in afterwards and the judge never reads them.
+`measure_scorecard.py --runs 1` on this stack: new-caps review 4.7 s, judge
+7 ms. Repeats reuse the prompt cache, so the cold-ish first-run figures
+above are the ones to quote for a one-shot verdict.

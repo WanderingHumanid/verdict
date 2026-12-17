@@ -2,10 +2,19 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { MotionConfig } from "framer-motion";
 import App from "./App";
+import { API_ORIGIN } from "./config";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { AuthProvider } from "./features/auth/AuthProvider";
 import "./styles.css";
 import "./features/home/new-theme.css";
+
+// Start waking the remote API while the learner reads the landing page or signs in.
+if (import.meta.env.PROD && API_ORIGIN.startsWith("https://")) {
+  void fetch(`${API_ORIGIN}/api/health`, {
+    credentials: "omit",
+    signal: AbortSignal.timeout?.(60000),
+  }).catch(() => undefined);
+}
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

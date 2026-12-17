@@ -84,6 +84,8 @@ def validate(base_url: object, api_key: object, model: object) -> BYOKConfig:
         raise BYOKError("the base URL is not a valid URL") from error
     host = (parsed.hostname or "").lower()
     if parsed.scheme == "http":
+        if os.getenv("DEPLOYMENT_ENV", "").strip().lower() in {"public", "production"}:
+            raise BYOKError("local endpoints are unavailable on the hosted service")
         if not _is_loopback(host):
             raise BYOKError("http is only allowed for local endpoints; use https://")
     elif parsed.scheme == "https":

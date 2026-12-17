@@ -171,3 +171,9 @@ def test_the_byok_headers_do_not_leak_into_plain_calls():
     # A call without BYOK context must not see the learner's key.
     assert providers._api_key() != "gsk_test_1234567890"
     assert providers.provider() != "byok"
+
+
+def test_no_loopback_provider_in_production(monkeypatch):
+    monkeypatch.setenv("DEPLOYMENT_ENV", "production")
+    with pytest.raises(byok.BYOKError, match="local endpoints"):
+        byok.validate("http://127.0.0.1:11434/v1", "gsk_test_1234567890", "qwen3.5:4b")

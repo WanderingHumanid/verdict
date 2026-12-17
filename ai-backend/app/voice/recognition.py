@@ -1,6 +1,6 @@
 """The gate between speech recognition and the debate graph.
 
-Whisper on a short, quiet clip invents text: a cough becomes "Thank you.", a
+ASR on a short, quiet clip invents text: a cough becomes "Thank you.", a
 click becomes "you". Those strings must never reach the guard or the model,
 because an invented turn looks like a real one and the learner hears an answer
 to something they did not say. The checks here are deliberately blunt and run
@@ -17,12 +17,13 @@ MIN_UTTERANCE_WORDS = 2
 # Shorter than this is a click, a cough, or a chair. The browser VAD also drops
 # these, but a client can send anything and the server is the authority.
 MIN_UTTERANCE_SEC = 0.4
-# Whisper's own confidence that the window contained speech at all.
+# Decoder confidence that the window contained speech at all. Parakeet
+# reports no equivalent, so the voice path passes None and this check skips.
 MAX_NO_SPEECH_PROB = 0.6
 # Average log-probability of the chosen tokens; below this the decode is noise.
 MIN_AVG_LOGPROB = -1.0
 
-# Text Whisper produces from silence, music, or a keyboard. Matched after
+# Text ASR produces from silence, music, or a keyboard. Matched after
 # normalisation, so punctuation and fillers do not hide a hallucination.
 SILENCE_HALLUCINATIONS = frozenset(
     {

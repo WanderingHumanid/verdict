@@ -22,6 +22,8 @@ jobs:
         run: uv run ruff check .
       - name: Run pytest
         run: uv run pytest -q
+      - name: Verify production HTTP, JWT and voice on loopback
+        run: uv run python -m scripts.check_production
       - name: Validate the fallacy evaluation set
         run: uv run python evals/evaluate_fallacies.py --check
 
@@ -42,7 +44,12 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npx tsc -b
-      - name: Build
+      - name: Build for Cloudflare Pages with fixture settings
+        env:
+          CF_PAGES: "1"
+          VITE_API_BASE_URL: https://verdict-api-m3yf.onrender.com
+          VITE_SUPABASE_URL: https://fixture.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fixture
         run: npm run build
 
   playwright:

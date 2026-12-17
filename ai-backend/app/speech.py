@@ -2,19 +2,55 @@ import asyncio
 import importlib.util
 import io
 import logging
+import math
 import os
+from pathlib import Path
 from threading import Lock
+from typing import Any
 
 import httpx
 
+from . import cloud
+
 logger = logging.getLogger(__name__)
 
-STT_MODEL = os.getenv("STT_MODEL", "distil-large-v3.5").strip() or "distil-large-v3.5"
-STT_DEVICE = os.getenv("STT_DEVICE", "cpu").strip().lower() or "cpu"
-STT_COMPUTE_TYPE = os.getenv("STT_COMPUTE_TYPE", "").strip()
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+# Local transcription is Parakeet-TDT-0.6B-v3 (int8 ONNX) through sherpa-onnx.
+# One shared recognizer serves both the voice-turn path and the presentation
+# upload path; the model files are downloaded once (see docs/VOICE.md) and are
+# never committed. STT_LANGUAGE only steers the *hosted* route below now:
+# Parakeet detects the language itself across its 25 supported languages.
+PARAKEET_MODEL_ID = "parakeet-tdt-0.6b-v3-int8"
+STT_MODEL_DIR = (
+    os.getenv("STT_MODEL_DIR", "").strip()
+    or "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+)
+STT_NUM_THREADS = max(1, _env_int("STT_NUM_THREADS", 2))
 STT_LANGUAGE = os.getenv("STT_LANGUAGE", "en").strip() or "en"
-STT_BEAM_SIZE = max(1, int(os.getenv("STT_BEAM_SIZE", "5")))
-STT_VAD = os.getenv("STT_VAD", "false").strip().lower() == "true"
+PARAKEET_FILES = (
+    "encoder.int8.onnx",
+    "decoder.int8.onnx",
+    "joiner.int8.onnx",
+    "tokens.txt",
+)
+# Long clips must be decoded in silence-delimited chunks: Parakeet's accuracy
+# and memory both degrade badly when a whole multi-minute recording is decoded
+# as one stream (see the sherpa-onnx export notes in docs/VOICE.md).
+MAX_CHUNK_SEC = 20.0
+MIN_SILENCE_SEC = 0.7
+# Words farther apart than this start a new presentation segment, which is
+# what the delivery signals measure pauses between.
+SEGMENT_GAP_SEC = 0.8
+# Frame RMS below this counts as silence for chunk splitting. Audio is
+# gain-normalised before this runs, so an absolute floor is safe.
+SILENCE_RMS = 0.012
 # Hosted OpenAI-compatible transcription (Groq, OpenAI). Free deployments use
 # this so a closing take never downloads a 1.5 GB model into a small instance.
 STT_PROVIDER = os.getenv("STT_PROVIDER", "local").strip().lower() or "local"
@@ -40,7 +76,7 @@ ALLOWED_AUDIO_TYPES = {
     "audio/m4a",
     "audio/x-m4a",
 }
-_model = None
+_recognizer = None
 _transcribe_lock = Lock()
 
 
@@ -226,60 +262,337 @@ async def _transcribe_hosted(
     return found
 
 
+def parakeet_files_present(model_dir: str | None = None) -> bool:
+    """True when every Parakeet ONNX file is in the model directory."""
+    directory = Path(model_dir or STT_MODEL_DIR)
+    return all((directory / name).is_file() for name in PARAKEET_FILES)
+
+
 def transcription_available() -> bool:
-    """True when a hosted route or the local faster-whisper engine is ready."""
+    """True when a hosted route or the local Parakeet engine is ready."""
+    if STT_PROVIDER == "deepgram":
+        return bool(os.getenv("DEEPGRAM_API_KEY", "").strip())
     if _hosted_configured():
         return True
     try:
-        return importlib.util.find_spec("faster_whisper") is not None
+        if importlib.util.find_spec("sherpa_onnx") is None:
+            return False
     except (ImportError, ValueError):
         return False
-
-
-def _default_compute_type(device: str) -> str:
-    return "float16" if device == "cuda" else "int8"
+    return parakeet_files_present()
 
 
 def _language() -> str | None:
-    """None lets Whisper detect the language, same as STT_LANGUAGE=auto."""
+    """None lets the hosted model detect the language, as STT_LANGUAGE=auto."""
     return None if STT_LANGUAGE.lower() in ("", "auto") else STT_LANGUAGE
 
 
-def _is_missing_cuda_library(error: Exception) -> bool:
-    text = str(error).lower()
-    return "cublas" in text or "cudnn" in text
-
-
-def _load_model(device: str | None = None, compute_type: str | None = None):
-    global _model
-    if _model is not None and device is None:
-        return _model
+def load_recognizer():
+    """The process-wide Parakeet recognizer, loaded lazily on first use."""
+    global _recognizer
+    if _recognizer is not None:
+        return _recognizer
     try:
-        from faster_whisper import WhisperModel
+        import sherpa_onnx
     except ImportError as error:
         raise TranscriptionUnavailableError(
             "Transcription is unavailable. Run `uv sync --group stt` in ai-backend "
             "to install the speech packages, or rebuild the API image."
         ) from error
-    target_device = device or STT_DEVICE
-    target_compute = compute_type or STT_COMPUTE_TYPE or _default_compute_type(target_device)
-    try:
-        model = WhisperModel(STT_MODEL, device=target_device, compute_type=target_compute)
-    except ValueError as error:
+    if not parakeet_files_present():
         raise TranscriptionUnavailableError(
-            f"STT model '{STT_MODEL}' could not be loaded: {error}"
-        ) from error
-    except (RuntimeError, OSError) as error:
-        if target_device == "cpu":
-            raise TranscriptionUnavailableError(
-                f"Could not load the STT model: {error}"
-            ) from error
-        logger.warning(
-            "STT device '%s' unusable (%s); falling back to CPU int8.", target_device, error
+            f"Parakeet model files ({PARAKEET_MODEL_ID}) were not found in "
+            f"{STT_MODEL_DIR}. Download them once (see docs/VOICE.md) or set "
+            "STT_MODEL_DIR / STT_PROVIDER=hosted."
         )
-        model = WhisperModel(STT_MODEL, device="cpu", compute_type="int8")
-    _model = model
-    return model
+    directory = Path(STT_MODEL_DIR)
+    try:
+        _recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+            encoder=str(directory / "encoder.int8.onnx"),
+            decoder=str(directory / "decoder.int8.onnx"),
+            joiner=str(directory / "joiner.int8.onnx"),
+            tokens=str(directory / "tokens.txt"),
+            num_threads=STT_NUM_THREADS,
+            sample_rate=16000,
+            decoding_method="greedy_search",
+            provider="cpu",
+            model_type="nemo_transducer",
+            debug=False,
+        )
+    except (ValueError, RuntimeError, OSError) as error:
+        raise TranscriptionUnavailableError(
+            f"STT model '{PARAKEET_MODEL_ID}' could not be loaded: {error}"
+        ) from error
+    logger.info(
+        "Parakeet transcription loaded from %s on CPU (%d threads).",
+        STT_MODEL_DIR,
+        STT_NUM_THREADS,
+    )
+    return _recognizer
+
+
+def _decode_audio(data: bytes) -> Any:
+    """Decode any accepted container (webm/wav/mp3/m4a) to 16 kHz mono float32.
+
+    PyAV does the container work sherpa-onnx cannot: browsers record webm/m4a,
+    and the recognizer only accepts raw 16 kHz samples. Quiet recordings are
+    gain-normalised because Parakeet's frontend mishandles very low levels.
+    """
+    try:
+        import av
+    except ImportError as error:
+        raise TranscriptionUnavailableError(
+            "Audio decoding is unavailable. Run `uv sync --group stt` in "
+            "ai-backend to install the speech packages, or rebuild the API image."
+        ) from error
+    import numpy as np
+
+    try:
+        with av.open(io.BytesIO(data)) as container:
+            resampler = av.AudioResampler(format="fltp", layout="mono", rate=16000)
+            chunks = []
+            for frame in container.decode(audio=0):
+                for resampled in resampler.resample(frame):
+                    chunks.append(np.asarray(resampled.to_ndarray()).reshape(-1))
+            for resampled in resampler.resample(None):
+                chunks.append(np.asarray(resampled.to_ndarray()).reshape(-1))
+    except (av.FFmpegError, ValueError, OSError, AttributeError) as error:
+        raise TranscriptionUnavailableError(
+            f"Could not decode that audio: {error}"
+        ) from error
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    samples = np.concatenate(chunks).astype(np.float32)
+    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    if 0.0 < peak < 0.25:
+        samples = samples * min(0.9 / peak, 8.0)
+    return samples
+
+
+def _split_at_silences(
+    samples: Any, sample_rate: int = 16000
+) -> list[tuple[int, int]]:
+    """Contiguous (start, end) sample ranges, cut at silences, each ≤ MAX_CHUNK_SEC.
+
+    Cuts land in the middle of the quiet stretch so no chunk boundary clips a
+    word. A range with no usable silence is hard-cut at the cap — rare, and
+    still better than decoding minutes as one stream. Pure stdlib on purpose:
+    the module stays importable and testable without numpy installed.
+    """
+    total = len(samples)
+    if total == 0:
+        return []
+    max_samples = int(MAX_CHUNK_SEC * sample_rate)
+    if total <= max_samples:
+        return [(0, total)]
+    frame = max(1, int(sample_rate * 0.03))
+    frames = total // frame
+    silent = []
+    for index in range(frames):
+        chunk = samples[index * frame : (index + 1) * frame]
+        rms = math.sqrt(sum(float(value) * float(value) for value in chunk) / frame)
+        silent.append(rms < SILENCE_RMS)
+    min_silence_frames = max(1, int(MIN_SILENCE_SEC * sample_rate / frame))
+    cuts: list[int] = []
+    run_start: int | None = None
+    for index, is_silent in enumerate(silent):
+        if is_silent and run_start is None:
+            run_start = index
+        elif not is_silent and run_start is not None:
+            if index - run_start >= min_silence_frames:
+                cuts.append(((run_start + index) // 2) * frame)
+            run_start = None
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    while start < total:
+        limit = min(start + max_samples, total)
+        if limit >= total:
+            ranges.append((start, total))
+            break
+        usable = [cut for cut in cuts if start < cut <= limit]
+        end = usable[-1] if usable else limit
+        ranges.append((start, end))
+        start = end
+    return ranges
+
+
+def _words_from_tokens(
+    tokens: list[str],
+    timestamps: list[float],
+    durations: list[float],
+    *,
+    offset_sec: float,
+    chunk_end_sec: float,
+) -> list[dict]:
+    """Group Parakeet tokens into words at the word-boundary marker.
+
+    Parakeet tokens carry a leading space on word-initial pieces (" wor",
+    "ld", ","); sentencepiece exports use "▁" instead. Either marker starts
+    a word; unmarked punctuation stays attached to the word it follows. Word
+    ends come from the TDT durations when sherpa reports them, else the next
+    word's start.
+    """
+    words: list[dict] = []
+    current: dict | None = None
+    for index, token in enumerate(tokens):
+        piece = token.lstrip(" ▁")
+        if not piece or (piece.startswith("<") and piece.endswith(">")):
+            continue
+        start_at = timestamps[index] if index < len(timestamps) else None
+        if token[:1] in (" ", "▁") or current is None:
+            if current is not None:
+                words.append(current)
+            current = {
+                "text": piece,
+                "start": offset_sec + (start_at or 0.0),
+                "_last_ts": index,
+            }
+        elif current is not None:
+            current["text"] += piece
+            current["_last_ts"] = index
+    if current is not None:
+        words.append(current)
+    for index, word in enumerate(words):
+        last = int(word.pop("_last_ts"))
+        if index + 1 < len(words):
+            end = words[index + 1]["start"]
+        elif last < len(durations):
+            end = offset_sec + timestamps[last] + durations[last]
+        else:
+            end = chunk_end_sec
+        word["end"] = max(float(word["start"]) + 0.05, min(float(end), chunk_end_sec))
+        word["start"] = float(word["start"])
+    return [word for word in words if word["text"].strip()]
+
+
+def _evenly_spaced_words(text: str, offset_sec: float, chunk_end_sec: float) -> list[dict]:
+    """Fallback word timings when the recognizer reports no token timestamps."""
+    pieces = text.split()
+    if not pieces:
+        return []
+    span = max(chunk_end_sec - offset_sec, 0.0)
+    step = span / len(pieces) if pieces else 0.0
+    return [
+        {
+            "text": piece,
+            "start": offset_sec + index * step,
+            "end": offset_sec + (index + 1) * step,
+        }
+        for index, piece in enumerate(pieces)
+    ]
+
+
+def _segments_from_words(words: list[dict]) -> list[dict]:
+    """Group words into segments, splitting at pauses longer than SEGMENT_GAP_SEC."""
+    segments: list[dict] = []
+    current: list[dict] = []
+    for word in words:
+        if current and word["start"] - current[-1]["end"] >= SEGMENT_GAP_SEC:
+            segments.append(
+                {
+                    "text": " ".join(item["text"] for item in current),
+                    "start": current[0]["start"],
+                    "end": current[-1]["end"],
+                    "words": current,
+                }
+            )
+            current = []
+        current.append(word)
+    if current:
+        segments.append(
+            {
+                "text": " ".join(item["text"] for item in current),
+                "start": current[0]["start"],
+                "end": current[-1]["end"],
+                "words": current,
+            }
+        )
+    return segments
+
+
+def _decode(recognizer: Any, samples: Any, sample_rate: int = 16000) -> list[dict]:
+    """Decode PCM samples into timed segments with word spans. Runs in a thread."""
+    segments: list[dict] = []
+    with _transcribe_lock:
+        for start_sample, end_sample in _split_at_silences(samples, sample_rate):
+            offset_sec = start_sample / sample_rate
+            chunk_end_sec = end_sample / sample_rate
+            stream = recognizer.create_stream()
+            stream.accept_waveform(sample_rate, samples[start_sample:end_sample])
+            recognizer.decode_stream(stream)
+            result = stream.result
+            text = str(getattr(result, "text", "") or "").strip()
+            if not text:
+                continue
+            tokens = [str(token) for token in (getattr(result, "tokens", None) or [])]
+            timestamps = [float(ts) for ts in (getattr(result, "timestamps", None) or [])]
+            durations = [float(d) for d in (getattr(result, "durations", None) or [])]
+            if tokens and len(timestamps) == len(tokens):
+                words = _words_from_tokens(
+                    tokens,
+                    timestamps,
+                    durations,
+                    offset_sec=offset_sec,
+                    chunk_end_sec=chunk_end_sec,
+                )
+            else:
+                words = _evenly_spaced_words(text, offset_sec, chunk_end_sec)
+            if not words:
+                words = _evenly_spaced_words(text, offset_sec, chunk_end_sec)
+            segments.extend(_segments_from_words(words))
+    return segments
+
+
+def decode_local_audio(data: bytes) -> list[dict]:
+    """Decode a recorded clip with the shared Parakeet recognizer.
+
+    Returns segments with word spans and absolute times. Raises
+    TranscriptionUnavailableError when the engine or model files are missing.
+    """
+    recognizer = load_recognizer()
+    samples = _decode_audio(data)
+    return _decode(recognizer, samples)
+
+
+async def deepgram_segments(data: bytes, content_type: str) -> list[dict]:
+    key = os.getenv("DEEPGRAM_API_KEY", "").strip()
+    if not key:
+        raise TranscriptionUnavailableError("Missing DEEPGRAM_API_KEY.")
+    try:
+        async with cloud.session() as client:
+            response = await client.post(
+                "https://api.deepgram.com/v1/listen",
+                headers={"Authorization": f"Token {key}", "Content-Type": content_type},
+                params={"model": "nova-3", "punctuate": "true", "filler_words": "true"},
+                content=data,
+            )
+        response.raise_for_status()
+        alt = response.json()["results"]["channels"][0]["alternatives"][0]
+        segments: list[dict] = []
+        for item in alt["words"]:
+            word = {
+                "text": item.get("punctuated_word") or item["word"],
+                "start": float(item["start"]),
+                "end": float(item["end"]),
+            }
+            if not segments or (
+                len(segments) < 60 and (
+                    word["start"] - segments[-1]["end"] >= 0.5
+                    or len(segments[-1]["words"]) >= 24
+                )
+            ):
+                segments.append({"start": word["start"], "text": "", "words": []})
+            current = segments[-1]
+            current["words"].append(word)
+            current["text"] = (current["text"] + " " + word["text"]).strip()
+            current["end"] = word["end"]
+        return segments
+    except httpx.HTTPStatusError as error:
+        raise TranscriptionUnavailableError(
+            f"Deepgram transcription failed ({error.response.status_code})."
+        ) from error
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+        raise TranscriptionUnavailableError("Deepgram transcription unavailable.") from error
 
 
 async def transcribe_audio(
@@ -297,22 +610,19 @@ async def transcribe_audio(
     known_duration = probe_duration(data)
     if known_duration is not None:
         check_duration(known_duration)
+    if STT_PROVIDER == "deepgram":
+        segments = await deepgram_segments(data, content_type)
+        if segments:
+            check_duration(segments[-1]["end"])
+        return [{k: s[k] for k in ("start", "end", "text")} for s in segments]
     if _hosted_configured():
-        # A small free instance must not download or hold a Whisper model.
+        # A small free instance must not hold a speech model in memory.
         return await _transcribe_hosted(data, filename, content_type)
-    # Loading (and downloading) the model must not block the event loop: a
-    # voice socket would miss its keepalive and drop mid-turn.
-    model = await asyncio.to_thread(_load_model)
-    options = {
-        "beam_size": STT_BEAM_SIZE,
-        "language": _language(),
-        # Short clips decode independently so a repetition loop cannot seed the next segment.
-        "condition_on_previous_text": False,
-        "vad_filter": STT_VAD,
-    }
+    # Loading the recognizer must not block the event loop: a voice socket
+    # would miss its keepalive and drop mid-turn.
     try:
         decoded = await asyncio.wait_for(
-            asyncio.to_thread(_decode, model, data, options),
+            asyncio.to_thread(decode_local_audio, data),
             timeout=MAX_TRANSCRIBE_SEC,
         )
     except TimeoutError as error:
@@ -320,34 +630,14 @@ async def transcribe_audio(
             f"Transcription took longer than {MAX_TRANSCRIBE_SEC}s. "
             "Trim the recording and try again."
         ) from error
-    except (RuntimeError, OSError) as error:
-        if STT_DEVICE == "cpu" or not _is_missing_cuda_library(error):
-            raise
-        logger.warning("CUDA libraries unavailable (%s); retrying on CPU int8.", error)
-        model = await asyncio.to_thread(_load_model, device="cpu", compute_type="int8")
-        try:
-            decoded = await asyncio.wait_for(
-                asyncio.to_thread(_decode, model, data, options),
-                timeout=MAX_TRANSCRIBE_SEC,
-            )
-        except TimeoutError as error:
-            raise TranscriptionTimeoutError(
-                f"Transcription took longer than {MAX_TRANSCRIBE_SEC}s. "
-                "Trim the recording and try again."
-            ) from error
-    total = max((end for _, end, _ in decoded), default=0.0)
+    total = max((float(segment["end"]) for segment in decoded), default=0.0)
     check_duration(total)
     return [
-        {"text": text, "start": start, "end": end}
-        for start, end, text in decoded
-        if text
+        {
+            "text": str(segment["text"]),
+            "start": float(segment["start"]),
+            "end": float(segment["end"]),
+        }
+        for segment in decoded
+        if str(segment.get("text") or "").strip()
     ]
-
-
-def _decode(model, data: bytes, options: dict) -> list[tuple[float, float, str]]:
-    """Consume the lazy segment generator inside the worker thread."""
-    with _transcribe_lock:
-        segments, _ = model.transcribe(io.BytesIO(data), **options)
-        return [
-            (float(seg.start), float(seg.end), str(seg.text).strip()) for seg in segments
-        ]

@@ -74,12 +74,23 @@ def test_the_rubric_is_streamed_before_the_slower_review_branches(monkeypatch):
 
     events = asyncio.run(asyncio.wait_for(collect(), timeout=2))
 
-    assert [event["event"] for event in events] == ["rubric", "review"]
+    assert events[0]["event"] == "rubric"
     assert events[0]["report"]["ratings"]["clarity"]["score"] == 4
     assert events[0]["report"]["strengths"] == ["The case is easy to follow."]
     assert "counterarguments" not in events[0]["report"]
-    assert len(events[1]["report"]["counterarguments"]) == 5
-    assert events[1]["gaps"] == []
+    # The fallacy branch streams on its own, the first review is the
+    # score-ready merge (ratings + fallacies, no counterpoints yet), and the
+    # final review is complete once the counterpoints branch lands.
+    kinds = [event["event"] for event in events]
+    assert "fallacies" in kinds
+    assert "counterpoints" in kinds
+    reviews = [event for event in events if event["event"] == "review"]
+    assert len(reviews) == 2
+    assert reviews[0]["report"]["ratings"]["clarity"]["score"] == 4
+    assert reviews[0]["report"]["fallacies"] == []
+    assert not reviews[0]["report"].get("counterarguments")
+    assert len(reviews[1]["report"]["counterarguments"]) == 5
+    assert reviews[1]["gaps"] == []
 
 
 def test_an_unconsumed_analysis_response_does_not_reserve_a_model_slot(monkeypatch):

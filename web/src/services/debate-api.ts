@@ -262,6 +262,7 @@ export async function streamAnalysis(
   onRubric?: (report: AnalysisReport) => void,
   signal?: AbortSignal,
   closingStatement?: string,
+  onReview?: (report: AnalysisReport) => void,
 ): Promise<AnalysisReport> {
   const response = await fetch(apiUrl("/api/debate/analyze/stream"), {
     method: "POST",
@@ -298,6 +299,10 @@ export async function streamAnalysis(
     if (event === "rubric") {
       onRubric?.(payload as AnalysisReport);
     } else if (event === "review") {
+      // The first review is score-ready (ratings + fallacies); the complete
+      // review follows once counterpoints land. Fire once so callers can
+      // score immediately without waiting for the slower branch.
+      if (!finalReport) onReview?.(payload as AnalysisReport);
       finalReport = payload as AnalysisReport;
     } else if (event === "error") {
       throw new Error(

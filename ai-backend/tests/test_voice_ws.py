@@ -2,7 +2,7 @@
 
 The speech model and the speech engine are replaced with fakes; the debate graph
 is replaced with a deterministic responder that mirrors `respond_stream`'s
-event shape. Nothing here needs Ollama, faster-whisper, or Kokoro.
+event shape. Nothing here needs Ollama, Parakeet, or Pocket TTS.
 """
 
 import json
@@ -50,7 +50,7 @@ def client(monkeypatch) -> TestClient:
 
 class FakeEngine:
     available = True
-    label = "fake-kokoro"
+    label = "fake-pocket"
 
     def __init__(self, delay: float = 0.0) -> None:
         self.delay = delay

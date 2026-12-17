@@ -1,14 +1,17 @@
-"""Speech synthesis: Kokoro on the laptop, Groq Orpheus in a deployment.
+"""Speech synthesis: Pocket TTS on the laptop, Groq Orpheus in a deployment.
 
 Why in process: the laptop GPU is 6 GB and shared with the 4B debate model. A
 second GPU resident would push the LLM into system memory, so speech runs on the
-CPU (measured cost is in docs/VOICE.md). Why Kokoro: Apache-2.0 weights and
-runtime, 82M parameters, and 54 English voices that can be blended.
+CPU (measured cost is in docs/VOICE.md). Why Pocket TTS (through sherpa-onnx):
+a ~100M-parameter CPU model that renders a sentence in well under a second,
+clones each persona's voice from a short reference recording, and needs no
+espeak-ng phonemiser. The sherpa-onnx int8 export also keeps torch out of the
+image — the same runtime serves STT.
 
-A free deployment has neither the memory nor the CPU for Kokoro. ``VOICE_TTS=groq``
-uses the same Groq key as the debate model and Groq's hosted Orpheus voices. A
-hosted engine is *batched*: the pipeline renders the reply in as few requests as
-the model allows, because Groq's free TTS allowance is counted in requests.
+A free deployment may still prefer the hosted path. ``VOICE_TTS=groq`` uses the
+same Groq key as the debate model and Groq's hosted Orpheus voices. A hosted
+engine is *batched*: the pipeline renders the reply in as few requests as the
+model allows, because Groq's free TTS allowance is counted in requests.
 
 The engine is optional. If no weights or hosted key are available, ``available``
 is False and the browser falls back to its own ``speechSynthesis``; the debate
@@ -28,63 +31,58 @@ from typing import Protocol
 
 import httpx
 
+from .. import cloud
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "models/kokoro/kokoro-v1.0.onnx"
-DEFAULT_VOICES = "models/kokoro/voices-v1.0.bin"
-# espeak-ng 1.50+ on Debian/Arch keeps its data here; kokoro's bundled copy is
-# not always complete, so the system copy is preferred when it exists.
-SYSTEM_ESPEAK_DATA = "/usr/share/espeak-ng-data"
-SYSTEM_ESPEAK_LIB = "libespeak-ng.so.1"
+DEFAULT_MODEL_DIR = "models/sherpa-onnx-pocket-tts-int8-2026-01-26"
+# The sherpa-onnx Pocket TTS int8 package layout (see docs/VOICE.md for the
+# download). Reference voices live beside the model: ``voices/<name>.wav``
+# downloads from kyutai/tts-voices, or the package's own ``test_wavs/``.
+POCKET_MODEL_FILES = (
+    "lm_flow.int8.onnx",
+    "lm_main.int8.onnx",
+    "encoder.onnx",
+    "decoder.int8.onnx",
+    "text_conditioner.onnx",
+    "vocab.json",
+    "token_scores.json",
+)
 
 
 @dataclass(frozen=True)
 class VoiceProfile:
-    """A persona's speaking identity: which voices, how they blend, how fast."""
+    """A persona's speaking identity: a Pocket reference voice and a pace.
 
-    names: tuple[str, ...]
-    weights: tuple[float, ...]
+    ``voice`` names the reference recording (``voices/<voice>.wav``) the
+    persona is cloned from; ``POCKET_VOICE_<PERSONA>`` overrides it with a
+    path or another voice name.
+    """
+
+    voice: str
     speed: float
-    lang: str
     description: str
 
-    def __post_init__(self) -> None:
-        if len(self.names) != len(self.weights):
-            raise ValueError("every blended voice needs a weight")
-        if abs(sum(self.weights) - 1.0) > 0.001:
-            raise ValueError("blend weights must sum to 1")
 
-
-# Chosen by listening to single voices and then to blends; the choice is
-# recorded in docs/VOICE.md. Speeds differ so the three opponents are separable
-# even when the words are not visible.
+# Speeds differ so the three opponents are separable even when the words are
+# not visible. Default reference voices are Kyutai's preset catalogue names
+# (michael/eve/mary/paul in kyutai/tts-voices).
 VOICES: dict[str, VoiceProfile] = {
-    "strategist": VoiceProfile(
-        ("am_michael", "am_onyx"),
-        (0.7, 0.3),
-        0.94,
-        "en-us",
-        "lower, even, deliberate",
-    ),
-    "skeptic": VoiceProfile(
-        ("af_heart", "af_nicole"),
-        (0.65, 0.35),
-        1.08,
-        "en-us",
-        "brighter and quicker",
-    ),
-    "diplomat": VoiceProfile(
-        ("bf_emma", "bf_isabella"),
-        (0.7, 0.3),
-        0.9,
-        "en-gb",
-        "unhurried and warm",
-    ),
-    "moderator": VoiceProfile(("am_puck",), (1.0,), 1.0, "en-us", "neutral announcer"),
+    "strategist": VoiceProfile("michael", 0.94, "lower, even, deliberate"),
+    "skeptic": VoiceProfile("eve", 1.08, "brighter and quicker"),
+    "diplomat": VoiceProfile("mary", 0.9, "unhurried and warm"),
+    "moderator": VoiceProfile("paul", 1.0, "neutral announcer"),
+}
+# Last-resort reference recordings shipped inside the sherpa-onnx package.
+_FALLBACK_REFERENCE = {
+    "strategist": "test_wavs/bria.wav",
+    "skeptic": "test_wavs/loona.wav",
+    "diplomat": "test_wavs/bria.wav",
+    "moderator": "test_wavs/loona.wav",
 }
 
 # Groq's hosted Orpheus voices. One voice per persona keeps the three opponents
-# separable by timbre, not only by their words; speed is the same cue Kokoro uses.
+# separable by timbre, not only by their words; speed is the same cue Pocket uses.
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_MODEL = "canopylabs/orpheus-v1-english"
 # Hard per-request limit, stated in the Groq Orpheus docs. Enforced verbatim.
@@ -272,73 +270,139 @@ async def _post_speech(
         return await client.post(url, headers=headers, json=payload)
 
 
-class KokoroEngine:
-    """Lazy, single-flight Kokoro wrapper. One ONNX session for the process."""
+def _read_reference_wav(path: Path) -> tuple[list[float], int]:
+    """Decode a reference voice recording to mono float samples + sample rate."""
+    try:
+        import soundfile as sf
+
+        samples, rate = sf.read(str(path), dtype="float32", always_2d=True)
+        return [float(value) for value in samples[:, 0]], int(rate)
+    except ImportError:
+        pass
+    with wave.open(str(path), "rb") as handle:
+        rate = handle.getframerate()
+        frames = handle.getnframes()
+        width = handle.getsampwidth()
+        channels = handle.getnchannels()
+        raw = handle.readframes(frames)
+    if width == 2:
+        values = [
+            int.from_bytes(raw[i : i + 2], "little", signed=True) / 32768.0
+            for i in range(0, len(raw), 2)
+        ]
+    elif width == 4:
+        values = [
+            int.from_bytes(raw[i : i + 4], "little", signed=True) / 2147483648.0
+            for i in range(0, len(raw), 4)
+        ]
+    else:
+        raise ValueError(f"unsupported reference wav sample width {width}")
+    if channels > 1:
+        values = values[::channels]
+    return values, rate
+
+
+class PocketEngine:
+    """Lazy, single-flight Pocket TTS wrapper (sherpa-onnx). One model per process.
+
+    Each persona is cloned from a reference recording: ``POCKET_VOICE_<PERSONA>``
+    (a wav path or a voice name under ``voices/``) wins, then the persona's
+    default ``voices/<name>.wav``, then the package's bundled ``test_wavs/``.
+    A persona with no resolvable reference simply returns None for that clip.
+    """
 
     batch = False
 
     def __init__(
         self,
-        model_path: str | None = None,
-        voices_path: str | None = None,
+        model_dir: str | None = None,
         *,
         enabled: bool = True,
     ) -> None:
-        self.model_path = model_path or os.getenv("KOKORO_MODEL", DEFAULT_MODEL)
-        self.voices_path = voices_path or os.getenv("KOKORO_VOICES", DEFAULT_VOICES)
+        self.model_dir = (
+            model_dir or os.getenv("POCKET_TTS_DIR", "").strip() or DEFAULT_MODEL_DIR
+        )
         self._enabled = enabled
-        self._kokoro = None
+        self._tts = None
         self._lock = asyncio.Lock()
-        self._blends: dict[str, object] = {}
-        self.label = "kokoro-82m-cpu"
+        self._references: dict[str, tuple[list[float], int] | None] = {}
+        self._num_steps = _int_env("POCKET_NUM_STEPS", 5)
+        self.label = "pocket-tts-cpu"
         self.available = enabled and self._files_present()
+        self.voice_descriptions = {
+            persona: f"{profile.voice} — {profile.description}"
+            for persona, profile in VOICES.items()
+        }
 
     def _files_present(self) -> bool:
-        return Path(self.model_path).is_file() and Path(self.voices_path).is_file()
+        directory = Path(self.model_dir)
+        return all((directory / name).is_file() for name in POCKET_MODEL_FILES)
 
     def _load_sync(self):
-        from kokoro_onnx import Kokoro
-        from kokoro_onnx.config import EspeakConfig
+        import sherpa_onnx
 
-        data_path = os.getenv("ESPEAK_DATA_PATH", "").strip() or (
-            SYSTEM_ESPEAK_DATA if Path(SYSTEM_ESPEAK_DATA).is_dir() else ""
+        directory = Path(self.model_dir)
+        config = sherpa_onnx.OfflineTtsConfig(
+            model=sherpa_onnx.OfflineTtsModelConfig(
+                pocket=sherpa_onnx.OfflineTtsPocketModelConfig(
+                    lm_flow=str(directory / "lm_flow.int8.onnx"),
+                    lm_main=str(directory / "lm_main.int8.onnx"),
+                    encoder=str(directory / "encoder.onnx"),
+                    decoder=str(directory / "decoder.int8.onnx"),
+                    text_conditioner=str(directory / "text_conditioner.onnx"),
+                    vocab_json=str(directory / "vocab.json"),
+                    token_scores_json=str(directory / "token_scores.json"),
+                ),
+                debug=False,
+                num_threads=_int_env("POCKET_NUM_THREADS", 2),
+                provider="cpu",
+            )
         )
-        lib_path = os.getenv("ESPEAK_LIBRARY", "").strip() or SYSTEM_ESPEAK_LIB
-        config = EspeakConfig(data_path=data_path, lib_path=lib_path) if data_path else None
-        return Kokoro(self.model_path, self.voices_path, espeak_config=config)
+        if not config.validate():
+            raise RuntimeError(f"Pocket TTS config in {self.model_dir} did not validate")
+        return sherpa_onnx.OfflineTts(config)
 
     async def _ensure(self):
-        if self._kokoro is not None:
-            return self._kokoro
+        if self._tts is not None:
+            return self._tts
         async with self._lock:
-            if self._kokoro is None:
-                self._kokoro = await asyncio.to_thread(self._load_sync)
-                logger.info("Kokoro speech engine loaded from %s", self.model_path)
-        return self._kokoro
+            if self._tts is None:
+                self._tts = await asyncio.to_thread(self._load_sync)
+                logger.info("Pocket TTS speech engine loaded from %s", self.model_dir)
+        return self._tts
 
-    def _voice(self, persona: str):
-        import numpy as np
-
+    def _reference_path(self, persona: str) -> Path | None:
         profile = VOICES.get(persona, VOICES["skeptic"])
-        key = profile.names
-        if key in self._blends:
-            return self._blends[key]
-        kokoro = self._kokoro
-        available = getattr(kokoro, "voices", {}) or {}
-        parts = []
-        for name, weight in zip(profile.names, profile.weights, strict=True):
-            voicing = available.get(name)
-            if voicing is None:
-                continue
-            parts.append((np.asarray(voicing, dtype=np.float32), weight))
-        if not parts:
-            blend = profile.names[0]
-        else:
-            total = sum(weight for _, weight in parts)
-            blended = sum(array * weight for array, weight in parts) / total
-            blend = blended.astype(np.float32)
-        self._blends[key] = blend
-        return blend
+        directory = Path(self.model_dir)
+        override = os.getenv(f"POCKET_VOICE_{persona.upper()}", "").strip()
+        candidates: list[Path] = []
+        if override:
+            as_path = Path(override)
+            candidates.append(
+                as_path if as_path.suffix == ".wav" else directory / "voices" / f"{override}.wav"
+            )
+        candidates.append(directory / "voices" / f"{profile.voice}.wav")
+        fallback = _FALLBACK_REFERENCE.get(persona)
+        if fallback:
+            candidates.append(directory / fallback)
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def _reference_audio(self, persona: str) -> tuple[list[float], int] | None:
+        """The persona's cloned-voice reference samples, decoded once and cached."""
+        if persona in self._references:
+            return self._references[persona]
+        path = self._reference_path(persona)
+        reference = None
+        if path is not None:
+            try:
+                reference = _read_reference_wav(path)
+            except Exception as error:  # noqa: BLE001 - a bad voice file must not break a turn
+                logger.warning("Pocket TTS reference voice %s unreadable (%s).", path, error)
+        self._references[persona] = reference
+        return reference
 
     async def synthesise(self, text: str, persona: str) -> AudioClip | None:
         """Render one sentence. Returns None when speech is unavailable."""
@@ -348,23 +412,37 @@ class KokoroEngine:
         if not spoken:
             return None
         try:
-            kokoro = await self._ensure()
+            reference = await asyncio.to_thread(self._reference_audio, persona)
+            if reference is None:
+                logger.warning(
+                    "Pocket TTS has no reference voice for persona %s; continuing without audio.",
+                    persona,
+                )
+                return None
+            samples_ref, rate_ref = reference
+            tts = await self._ensure()
             profile = VOICES.get(persona, VOICES["skeptic"])
-            voice = self._voice(persona)
-            samples, rate = await asyncio.to_thread(
-                kokoro.create,
-                spoken,
-                voice=voice,
-                speed=profile.speed,
-                lang=profile.lang,
+            audio = await asyncio.to_thread(
+                lambda: tts.generate(
+                    spoken,
+                    "",
+                    samples_ref,
+                    rate_ref,
+                    speed=profile.speed,
+                    num_steps=self._num_steps,
+                )
             )
+            samples = list(audio.samples)
+            rate = int(audio.sample_rate)
+            if not samples or not rate:
+                return None
             data = wav_bytes(samples, rate)
-            duration_ms = int(round(len(samples) / rate * 1000)) if rate else 0
+            duration_ms = int(round(len(samples) / rate * 1000))
             return AudioClip(data=data, text=spoken, sample_rate=rate, duration_ms=duration_ms)
         except Exception as error:  # noqa: BLE001 - speech must never break a turn
             # One bad sentence must not switch off speech for the whole process:
             # a later clip may still render, and the browser fallback remains.
-            logger.warning("Kokoro synthesis failed (%s); continuing without audio.", error)
+            logger.warning("Pocket TTS synthesis failed (%s); continuing without audio.", error)
             return None
 
 
@@ -598,9 +676,57 @@ def _join_wav(clips: list[AudioClip]) -> AudioClip | None:
         return None
 
 
+class DeepgramEngine:
+    label = "deepgram-aura-2"
+    # One request per short reply, without ten paid opener requests on connection.
+    batch = True
+    max_chars = 1000
+    voices = {"strategist": "apollo", "skeptic": "orion", "diplomat": "thalia"}
+    voice_descriptions = {k: v.title() for k, v in voices.items()}
+
+    def __init__(self):
+        self.key = os.getenv("DEEPGRAM_API_KEY", "").strip()
+        self.available = bool(self.key)
+
+    async def synthesise(self, text: str, persona: str) -> AudioClip | None:
+        spoken = strip_markup(text).strip()
+        if not spoken or not self.available:
+            return None
+        voice = self.voices.get(persona, "thalia")
+        try:
+            async with cloud.session() as client:
+                response = await client.post(
+                    "https://api.deepgram.com/v1/speak",
+                    headers={"Authorization": f"Token {self.key}"},
+                    params={"model": f"aura-2-{voice}-en", "encoding": "linear16",
+                            "container": "wav", "sample_rate": 24000},
+                    json={"text": spoken},
+                    timeout=12,
+                )
+            response.raise_for_status()
+            if response.content[:4] != b"RIFF":
+                return None
+            # Streamed WAVs can have placeholder frame counts. Rewrap the actual PCM.
+            with wave.open(io.BytesIO(response.content), "rb") as source:
+                rate = source.getframerate()
+                pcm = source.readframes(len(response.content))
+            if not pcm:
+                return None
+            output = io.BytesIO()
+            with wave.open(output, "wb") as dest:
+                dest.setparams((1, 2, rate, 0, "NONE", ""))
+                dest.writeframes(pcm)
+            return AudioClip(output.getvalue(), spoken, rate, round(len(pcm) * 500 / rate))
+        except (httpx.HTTPError, wave.Error, EOFError) as error:
+            logger.warning("Deepgram playback unavailable: %s", error)
+            return None
+
+
 def build_engine() -> SpeechEngine:
     """The engine for this process, honouring VOICE_TTS."""
     mode = os.getenv("VOICE_TTS", "auto").strip().lower()
+    if mode == "deepgram":
+        return DeepgramEngine()
     if mode in ("off", "none", "0", "false"):
         logger.info("Voice synthesis disabled by VOICE_TTS=%s", mode)
         return SilentEngine()
@@ -614,10 +740,10 @@ def build_engine() -> SpeechEngine:
             mode,
         )
         return SilentEngine()
-    kokoro = KokoroEngine()
-    if kokoro.available:
-        return kokoro
-    if mode not in ("kokoro",):
+    pocket = PocketEngine()
+    if pocket.available:
+        return pocket
+    if mode not in ("pocket", "local", "sherpa"):
         hosted = GroqEngine()
         configured = bool(os.getenv("TTS_API_KEY", "").strip()) or (
             "groq" in os.getenv("OPENAI_BASE_URL", "").lower()
@@ -625,7 +751,7 @@ def build_engine() -> SpeechEngine:
         )
         if hosted.available and configured:
             logger.info(
-                "Kokoro weights are absent; using hosted Groq Orpheus (%s).",
+                "Pocket TTS weights are absent; using hosted Groq Orpheus (%s).",
                 hosted.model,
             )
             return hosted

@@ -18,6 +18,7 @@ ARG EXTRAS=""
 RUN uv sync --frozen --no-dev $EXTRAS
 
 COPY app ./app
+COPY scripts/hosted.py ./scripts/hosted.py
 
 # Verification stage: the same suite the repository runs locally, with no Ollama needed.
 FROM base AS test
@@ -27,4 +28,4 @@ RUN python -m pytest
 
 # One worker: model calls are serialised in-process, so a second would double model memory.
 FROM base AS runtime
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["sh", "-c", "if [ \"$VERDICT_PROFILE\" = hosted ]; then exec python -m scripts.hosted; else exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1; fi"]

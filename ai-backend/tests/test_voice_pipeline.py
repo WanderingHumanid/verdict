@@ -1,7 +1,7 @@
 """The spoken turn: event order, cancellation, and what gets stored.
 
 STT and TTS are deterministic fakes here, exactly like `tests/fakes.py` does for
-the model. Nothing in this file touches Kokoro, faster-whisper, or Ollama.
+the model. Nothing in this file touches Pocket TTS, Parakeet, or Ollama.
 """
 
 import asyncio
@@ -51,7 +51,7 @@ class FakeEngine:
 
     def __init__(self, *, available=True, fail_on=None, on_call=None) -> None:
         self.available = available
-        self.label = "fake-kokoro" if available else "none"
+        self.label = "fake-pocket" if available else "none"
         self.calls: list[tuple[str, str]] = []
         self.fail_on = fail_on
         self.on_call = on_call
@@ -200,7 +200,7 @@ def test_a_batched_engine_synthesises_the_whole_reply_once():
     assert engine.calls == [(REPLY, "skeptic")]
     assert recorder.captions() == [REPLY]
     assert result.audio_sentences == 1
-    assert result.timings["tts_engine"] == "fake-kokoro"
+    assert result.timings["tts_engine"] == "fake-pocket"
     reply_index = next(
         index
         for index, (kind, frame) in enumerate(recorder.frames)

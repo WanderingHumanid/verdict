@@ -46,7 +46,9 @@ def _build_messages(request: PresentationRequest) -> list[dict[str, str]]:
             "(a long gap), steady (even pace with little variation). Do not diagnose emotion, "
             "stress, anxiety, or ability.",
             "Every drill needs a start/end inside the talk, one pattern, what happened, one "
-            "20-30s drill, and one example rephrase.",
+            "20-30s drill, and one example rephrase. "
+            "Use at most two drills; keep strengths to one short line and every drill field "
+            "to at most 25 words.",
             "First decide whether the transcript is a reviewable closing take. Set "
             "content_reviewable false only for a clear non-answer: random or incoherent words, "
             "repeated interface instructions, or no discernible claim. A paraphrase that does "

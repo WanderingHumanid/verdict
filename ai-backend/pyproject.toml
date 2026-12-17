@@ -22,9 +22,11 @@ laya = [
 
 [dependency-groups]
 dev = ["pytest>=8.0,<10.0", "ruff>=0.6,<1.0"]
-stt = ["faster-whisper>=1.2,<2.0", "av>=12,<14"]
-# Voice mode playback. Kokoro-82M weights are Apache-2.0; see docs/VOICE.md.
-tts = ["kokoro-onnx>=0.4.9,<0.5", "onnxruntime>=1.20,<2.0", "soundfile>=0.12,<1.0"]
+# Local speech runs on sherpa-onnx: Parakeet-TDT-0.6B-v3 int8 for STT, Pocket
+# TTS int8 for playback. Model files are downloaded separately; see docs/VOICE.md.
+# `av` decodes browser containers (webm/m4a) to the 16 kHz PCM sherpa needs.
+stt = ["sherpa-onnx>=1.13,<3.0", "av>=12,<14", "numpy>=1.26,<3.0"]
+tts = ["sherpa-onnx>=1.13,<3.0", "soundfile>=0.12,<1.0", "numpy>=1.26,<3.0"]
 
 [tool.uv]
 default-groups = ["dev", "stt"]

@@ -1,4 +1,8 @@
 .venv/
+.dev-logs/
+tools/
+models/
+.ruff_cache/
 __pycache__/
 **/__pycache__/
 *.pyc

@@ -94,6 +94,23 @@ def test_the_default_moves_to_a_model_that_is_actually_pulled(monkeypatch):
     assert result["default"] == "gemma4:e4b"
 
 
+def test_a_loopback_llama_server_is_the_local_model(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
+
+    async def list_hosted_models():
+        return [{"id": "verdict-qwen35", "label": "Verdict Qwen35", "size": None}]
+
+    monkeypatch.setattr(main, "list_hosted_models", list_hosted_models)
+
+    result = asyncio.run(main.local_models(_request("127.0.0.1:8000")))
+
+    assert result["local"] is True
+    assert [model["id"] for model in result["models"]] == ["verdict-qwen35"]
+    assert result["hint"] == ""
+    assert result["default"] == "verdict-qwen35"
+
+
 def test_an_empty_daemon_explains_how_to_start_it(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
     _installed(monkeypatch, [])

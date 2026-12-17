@@ -16,6 +16,8 @@ __pycache__/
 
 # Downloaded models and generated output
 models/
+# Local llama.cpp build used by scripts/dev.ps1 (binaries, not source)
+ai-backend/tools/
 # Copied at dev/build time by web/scripts/sync-vad-assets.mjs
 web/public/vad/
 *.sqlite3
@@ -35,4 +37,5 @@ DESIGN.md
 .aws/
 .codex/
 .impeccable/
+ai-backend/.dev-logs/
 

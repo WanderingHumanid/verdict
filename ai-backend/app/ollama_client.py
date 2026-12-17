@@ -83,7 +83,7 @@ async def stream_chat(
         "stream": True,
         "think": False,
         "keep_alive": "10m",
-        "options": {"temperature": 0.75, "num_predict": num_predict, "num_ctx": 8192},
+        "options": {"temperature": 0.75, "num_predict": num_predict, "num_ctx": 16384},
     }
     timeout = httpx.Timeout(connect=5, read=180, write=10, pool=10)
     async with _client(timeout) as client:

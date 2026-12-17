@@ -22,9 +22,9 @@ differ.
 
 ```
 mic -> Silero VAD in the page -> 16 kHz mono WAV -> /ws/voice
-    -> faster-whisper (CPU int8) -> recognition gate -> guard -> planner -> draft
-    -> first safe sentence to Kokoro-82M while the verifier runs
-    -> Kokoro-82M for the remaining sentences (CPU) -> caption + WAV frames -> WebAudio playback
+    -> Parakeet-TDT-0.6B-v3 int8 (sherpa-onnx, CPU) -> recognition gate -> guard -> planner -> draft
+    -> first safe sentence to Pocket TTS while the verifier runs
+    -> Pocket TTS for the remaining sentences (CPU) -> caption + WAV frames -> WebAudio playback
 ```
 
 ## Models and licences
@@ -35,25 +35,23 @@ service, so it is not used for input anywhere in this project.
 
 | Component | What it does | Licence | Source |
 | --- | --- | --- | --- |
-| Kokoro-82M (`kokoro-v1.0.onnx`) | speech synthesis | Apache-2.0 | hexgrad/Kokoro-82M weights, `thewh1teagle/kokoro-onnx` release |
-| `kokoro-onnx` | ONNX runtime wrapper | MIT (repository; the installed wheel declares no licence field) | PyPI / GitHub |
-| `onnxruntime` | inference | MIT | PyPI |
-| faster-whisper | speech recognition | MIT | PyPI |
-| CTranslate2 | Whisper backend | MIT | PyPI |
-| `Systran/faster-whisper-base.en` | the voice-path checkpoint | MIT (Whisper weights) | Hugging Face |
+| Pocket TTS int8 (`sherpa-onnx-pocket-tts-int8-2026-01-26`) | speech synthesis (voice cloning from a reference recording) | CC-BY-4.0 (weights, inherited from kyutai/pocket-tts); Apache-2.0 (sherpa-onnx code) | sherpa-onnx release |
+| Parakeet-TDT-0.6B-v3 int8 (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) | speech recognition, voice turns and presentation uploads | CC-BY-4.0 (NVIDIA weights); Apache-2.0 (sherpa-onnx export) | NVIDIA via sherpa-onnx release |
+| `sherpa-onnx` | shared STT/TTS runtime (ONNX) | Apache-2.0 | PyPI |
 | Silero VAD v5 (via `@ricky0123/vad-web`) | turn detection in the page | MIT (model), ISC (JS package) | npm |
 | `onnxruntime-web` | VAD inference in the page | MIT | npm |
-| `soundfile` | WAV encoding | BSD-3-Clause | PyPI |
+| `soundfile` | reference-voice WAV decoding | BSD-3-Clause | PyPI |
 | qwen3.5:4b | the debate opponent | Apache-2.0 (reported by `ollama show`) | Ollama |
-| **espeak-ng** | phonemiser used by Kokoro | **GPL-3.0** | system package |
 
-**Licence surprise, flagged:** Kokoro's phonemiser path needs **espeak-ng**, which
-is **GPL-3.0**. On this machine it is an existing system package
-(`/usr/bin/espeak-ng`, data in `/usr/share/espeak-ng-data`) and is loaded as a
-shared library by `kokoro-onnx`. It is not vendored into this repository, but any
-redistribution of a bundled voice service must treat espeak-ng as GPL-3.0 and
-either comply or replace it (for example with a permissively licensed
-phonemiser). This is the one licence in the stack that is not permissive.
+The previous local engines — faster-whisper (`base.en` for voice turns,
+`distil-large-v3.5` for uploads) and Kokoro-82M — were replaced by the single
+Parakeet recognizer and Pocket TTS above. The Parakeet package's own notes
+apply and are honoured in `app/speech.py`: decode long recordings in
+silence-delimited chunks of at most 20 s (whole-clip decoding degrades badly
+past a few minutes), and gain-normalise quiet input. Parakeet reports no
+per-token confidence, so the recognition gate's Whisper-confidence checks now
+skip (they already tolerated `None`); the browser VAD plus the gate's
+duration, word-count, and hallucination checks carry that duty.
 
 The **Piper** fallback named in the brief is not installed and not used. Piper's
 engine is GPL-3.0 as well, and each voice carries its own licence, so it would
@@ -61,16 +59,17 @@ need the same review before being added.
 
 ### Voice choices (P3)
 
-Each persona is a weighted blend of two Kokoro voices at its own speed. Blends
-are built as `Float32Array`s because `kokoro-onnx` does not accept a
-comma-separated name string in `create()`.
+Each persona is cloned from a reference recording at its own speed:
+`POCKET_VOICE_<PERSONA>` (a wav path, or a name under `voices/`) wins, then the
+persona's default `voices/<name>.wav` (Kyutai preset catalogue downloads), then
+the sherpa-onnx package's bundled `test_wavs/` recordings.
 
-| Persona | Voices | Blend | Speed | Character |
-| --- | --- | --- | --- | --- |
-| Strategist | `am_michael`, `am_onyx` | 0.70 / 0.30 | 0.94 | lower, even, deliberate |
-| Skeptic | `af_heart`, `af_nicole` | 0.65 / 0.35 | 1.08 | brighter and quicker |
-| Diplomat | `bf_emma`, `bf_isabella` | 0.70 / 0.30 | 0.90 | unhurried and warm |
-| Moderator | `am_puck` | 1.00 | 1.00 | neutral announcer |
+| Persona | Reference voice | Speed | Character |
+| --- | --- | --- | --- |
+| Strategist | `michael` | 0.94 | lower, even, deliberate |
+| Skeptic | `eve` | 1.08 | brighter and quicker |
+| Diplomat | `mary` | 0.90 | unhurried and warm |
+| Moderator | `paul` | 1.00 | neutral announcer |
 
 On a free deployment the weights are absent, so `VOICE_TTS=groq` switches to
 Groq's hosted Orpheus voices: troy, hannah, daniel, and austin at the same pace
@@ -85,35 +84,35 @@ voice and the room says so; the argument transcript is unaffected.
 **Not done: the blind listen gate.** The brief's P3 gate is "you can tell the
 three opponents apart with your eyes closed". An agent cannot listen, so this
 gate is **unverified**. What is verified is that the three personas differ in
-base speaker (two male, one female, one British female), in speed, and in the
-voice chosen for every synthesis call (a test asserts the persona reaches the
-engine). Whether they are *audibly distinct enough* is for a human to judge.
+reference speaker, in speed, and in the voice chosen for every synthesis call
+(a test asserts the persona reaches the engine). Whether they are *audibly
+distinct enough* is for a human to judge.
 
 ## Setup
 
 ```bash
-# 1. Backend dependencies (adds Kokoro, onnxruntime, soundfile)
+# 1. Backend dependencies (sherpa-onnx for speech; the `stt` group is a default)
 cd ai-backend
 uv sync --group tts
 
-# 2. Kokoro weights (~338 MB, not committed)
-mkdir -p models/kokoro && cd models/kokoro
-curl -L -O https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
-curl -L -O https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
-cd ../..
+# 2. Speech model weights (not committed; extracted layout under models/)
+mkdir -p models && cd models
+curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
+curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
+tar xjf sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
+tar xjf sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
+cd ..
 
-# 3. espeak-ng data is required by Kokoro (system package; see the licence note)
-#    Debian/Ubuntu: sudo apt install espeak-ng-data
-#    Override the paths with ESPEAK_DATA_PATH and ESPEAK_LIBRARY if yours differ.
+# 3. Persona reference voices for Pocket TTS (optional; without them the
+#    bundled test_wavs/ recordings are used). Download from kyutai/tts-voices:
+#    sherpa-onnx-pocket-tts-int8-2026-01-26/voices/<name>.wav
+#    (michael, eve, mary, paul), or point POCKET_VOICE_<PERSONA> at your own.
 
-# 4. STT: the voice path defaults to base.en, downloaded on first use
-#    (VOICE_STT_MODEL overrides it)
-
-# 5. Ollama with the debate model
+# 4. Ollama with the debate model
 ollama serve
 ollama pull qwen3.5:4b
 
-# 6. Frontend: copy the VAD model/worklet and onnxruntime WASM into public/
+# 5. Frontend: copy the VAD model/worklet and onnxruntime WASM into public/
 cd web
 npm install
 npm run dev        # predev runs scripts/sync-vad-assets.mjs
@@ -144,16 +143,16 @@ API lives on another origin.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VOICE_TTS` | `auto` | `auto` = Kokoro when weights exist, else Groq Orpheus; `groq` = hosted Orpheus; `off` = browser `speechSynthesis` |
-| `KOKORO_MODEL`, `KOKORO_VOICES` | `models/kokoro/...` | weight paths |
-| `ESPEAK_DATA_PATH`, `ESPEAK_LIBRARY` | system paths | espeak-ng used by Kokoro |
+| `VOICE_TTS` | `auto` | `auto` = Pocket TTS when weights exist, else Groq Orpheus; `groq` = hosted Orpheus; `pocket` = local Pocket TTS only; `off` = browser `speechSynthesis` |
+| `POCKET_TTS_DIR` | `models/sherpa-onnx-pocket-tts-int8-2026-01-26` | Pocket TTS int8 package directory |
+| `POCKET_NUM_THREADS`, `POCKET_NUM_STEPS` | `2`, `5` | sherpa-onnx inference threads / Pocket diffusion steps |
+| `POCKET_VOICE_<PERSONA>` | catalogue defaults | per-persona reference voice: wav path or `voices/<name>.wav` name |
 | `TTS_API_BASE`, `TTS_API_KEY` | Groq / `OPENAI_API_KEY` | hosted speech endpoint; falls back to the chat key |
 | `TTS_MODEL` | `canopylabs/orpheus-v1-english` | hosted voice model |
 | `TTS_MAX_CHARS` | `200` | Orpheus rejects any longer input; replies are split into chunks this size |
 | `TTS_VOICE_*` | troy/hannah/daniel/austin | per-persona Orpheus voices |
-| `VOICE_STT_MODEL` | `base.en` | voice-path checkpoint |
-| `VOICE_STT_DEVICE` | `cpu` | left on CPU on purpose |
-| `VOICE_STT_BEAM_SIZE` | `1` | short turns do not need a wide beam |
+| `STT_MODEL_DIR` | `models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | Parakeet int8 package directory (shared by voice/presentation) |
+| `STT_NUM_THREADS` | `2` | sherpa-onnx recognizer threads; CPU only |
 | `VOICE_MAX_SEC` | `120` | longest accepted utterance |
 | `VOICE_EDIT_WINDOW_MS` | `1500` | how long the recognised turn can be corrected |
 | `VOICE_TURN_END_MS` | `1100` | VAD silence before a turn ends (client) |
@@ -161,6 +160,15 @@ API lives on another origin.
 | `WEB_ORIGIN` | `http://127.0.0.1:5173,http://localhost:5173` | comma-separated origins allowed to open the socket |
 
 ## Measured latency
+
+> **Historical baseline (Whisper + Kokoro engines).** The measurements below
+> predate the Parakeet/Pocket replacement and describe the old engines. A
+> smoke check of the new engines on this machine decoded Parakeet's bundled
+> English test clip (3.9 s) in ~4.1 s including model load, and a warm
+> Pocket-generated 1.8 s clip re-decoded in ~0.35 s. No full 20-turn
+> re-benchmark of the new stack has been run yet — `scripts/voice_bench.py`
+> now synthesises learner turns with Pocket TTS, so re-running it refreshes
+> this section.
 
 20 spoken turns through the real `/ws/voice` socket, with the real
 faster-whisper `base.en`, the real guard/planner/drafter/verifier,
@@ -294,8 +302,8 @@ immediately, because the learner chose to send it.
 
 The same **Your words** input is always visible under the exchange. While the
 microphone is open it reads "Listening…"; the recognised turn fills it as soon
-as local transcription returns, and it stays readable until the next turn. Local
-faster-whisper accepts a finished clip rather than a live audio stream, so the
+as local transcription returns, and it stays readable until the next turn. The
+local Parakeet recognizer accepts a finished clip rather than a live audio stream, so the
 field cannot show words before the utterance ends — no partial or cloud
 recogniser is added to fake that. The field is read-only except during the
 hands-free edit window, so it never implies a correction changed a turn that was
@@ -305,7 +313,7 @@ already sent.
 
 The opponent's exchange line grows one sentence at a time. It is driven by
 playback, not synthesis: each sentence is appended when its audio actually
-starts (or when the browser's own voice starts it, when Kokoro is unavailable),
+starts (or when the browser's own voice starts it, when Pocket TTS is unavailable),
 so the text keeps pace with what is being heard. The first prefetched sentence
 can create the line before the `reply` event arrives; `reply` preserves that
 line instead of clearing words the learner has already heard. The final
@@ -397,7 +405,7 @@ and the counter is enforced server-side, not by the prompt alone.
 
 ### Moderator and bell (P3)
 
-The moderator is a fourth Kokoro voice. It announces "Round one. Opening
+The moderator is a fourth Pocket TTS persona voice. It announces "Round one. Opening
 statements." when the client asks (an explicit event, so it can never race the
 first turn). The time bell is generated with WebAudio oscillators, so there is no
 audio asset and no licence to track.
@@ -446,7 +454,7 @@ The room reports the socket's close code, so the failure is never a mystery:
 | "The voice service failed while opening the room" (1011) | inspect the API log for the startup or turn error, then reconnect |
 | "Too many voice turns in a row" (4429) | the per-subject rate limit; wait for the retry window |
 | "The voice room could not start on this device" | the room component threw while mounting; the arena stays usable. The browser console has the error |
-| Room opens, `Speech: none` | `VOICE_TTS=off` or Kokoro failed to load; the browser reads replies instead |
+| Room opens, `Speech: none` | `VOICE_TTS=off` or Pocket TTS weights are absent; the browser reads replies instead |
 | "Hands-free listening needs the local VAD model" | `web/public/vad/` is missing; re-run `npm run dev` (it copies the assets) |
 
 A blank page is a bug, not a setting: the arena wraps the voice room in an

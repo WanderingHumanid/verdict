@@ -62,24 +62,26 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
       SUPABASE_JWT_ISSUER: ${SUPABASE_JWT_ISSUER:-}
-      # Transcription ships with the image; these only tune the speech model.
-      # On a small host, set STT_PROVIDER=hosted with STT_API_BASE/STT_API_KEY
-      # (or reuse OPENAI_BASE_URL/OPENAI_API_KEY) so a closing take never
-      # downloads the 1.5 GB model into the instance.
+      # Local transcription is Parakeet via sherpa-onnx; the model files live
+      # in the mounted models directory (downloaded once on the host, see
+      # docs/VOICE.md). On a small host, set STT_PROVIDER=hosted with
+      # STT_API_BASE/STT_API_KEY (or reuse OPENAI_BASE_URL/OPENAI_API_KEY) so a
+      # closing take never needs the local model in the instance.
       STT_PROVIDER: ${STT_PROVIDER:-local}
       STT_API_BASE: ${STT_API_BASE:-}
       STT_API_KEY: ${STT_API_KEY:-}
       STT_API_MODEL: ${STT_API_MODEL:-whisper-large-v3-turbo}
-      STT_MODEL: ${STT_MODEL:-distil-large-v3.5}
-      STT_DEVICE: ${STT_DEVICE:-cpu}
-      STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-}
+      STT_MODEL_DIR: ${STT_MODEL_DIR:-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8}
+      STT_NUM_THREADS: ${STT_NUM_THREADS:-2}
       STT_LANGUAGE: ${STT_LANGUAGE:-en}
-      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
-      STT_VAD: ${STT_VAD:-false}
+      POCKET_TTS_DIR: ${POCKET_TTS_DIR:-models/sherpa-onnx-pocket-tts-int8-2026-01-26}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # Keeps downloaded Hugging Face models across image rebuilds.
+      # Downloaded speech models (Parakeet STT + Pocket TTS), fetched once on
+      # the host per docs/VOICE.md and mounted read-only.
+      - ./ai-backend/models:/app/models:ro
+      # Keeps any downloaded Hugging Face models across image rebuilds.
       - hf-cache:/root/.cache/huggingface
     ports:
       - "127.0.0.1:8000:8000"
