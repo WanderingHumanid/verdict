@@ -18,7 +18,7 @@ import type { DeliveryTake } from "../../services/presentation-records";
 import "./voice.css";
 
 /** Test-only opt-in: browser STT sends text to the socket instead of audio. */
-const BROWSER_SPEECH_TEST = import.meta.env.VITE_BROWSER_SPEECH === "1";
+const BROWSER_SPEECH_TEST = !import.meta.env.PROD && import.meta.env.VITE_BROWSER_SPEECH === "1";
 
 type Props = {
   topic: string;
@@ -407,7 +407,9 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             const waitingForPlayback =
               streamRepliesRef.current &&
               !event.interrupted &&
-              turn.captions > 0 &&
+              // A single clip carries the entire hosted reply. Show its text
+              // immediately, even if the browser blocks or cannot decode audio.
+              turn.captions > 1 &&
               turn.started < turn.captions;
             if (waitingForPlayback) {
               pendingFinalRef.current = { content: event.content, interrupted: false };
@@ -419,6 +421,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
                 Math.max(4000, turn.audioMs + 4000),
               );
             } else {
+              turn.closed = true;
               pendingFinalRef.current = null;
               clearFinalizeTimer();
               appendLine("opponent", event.content, event.interrupted);
@@ -580,7 +583,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
         // read a shared "current caption": a newer sentence can arrive while
         // this clip is still decoding, which would relabel the audio.
         const meta = caption ?? null;
-        await player.enqueue(blob, {
+        const queued = await player.enqueue(blob, {
           // A moderator line is not part of the reply: it must start at once
           // and must never count as a caption the learner heard.
           index: meta && !meta.opener && !meta.moderator ? meta.index : null,
@@ -591,6 +594,10 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             }
           },
         });
+        if (queued === false) {
+          setNotice("Audio playback failed. Read the reply in the exchange.");
+          finalizePending();
+        }
       },
       onClose: (reason, code) => {
         if (epoch !== connectionEpochRef.current) return;
