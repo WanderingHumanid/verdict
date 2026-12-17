@@ -414,6 +414,16 @@ test("a complete spoken turn sends microphone audio and renders both transcript 
   page,
 }) => {
   const received: Array<string | "binary"> = [];
+  // A hosted reply usually contains just one clip, even for multiple sentences.
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      start.apply(this, args);
+      if (this.buffer?.duration && this.context.state === "running") {
+        document.body.dataset.replyStarted = "yes";
+      }
+    };
+  });
   await mockDebateApi(page);
   await startRehearsal(page);
 
@@ -424,6 +434,11 @@ test("a complete spoken turn sends microphone audio and renders both transcript 
         socket.send(JSON.stringify({ type: "state", state: "thinking" }));
         socket.send(JSON.stringify({ type: "transcript", speaker: "learner", content: SPOKEN_LEARNER }));
         socket.send(JSON.stringify({ type: "reply", text: SPOKEN_OPPONENT, verified: true }));
+        socket.send(JSON.stringify({
+          type: "caption", text: SPOKEN_OPPONENT, index: 0, total: 1,
+          duration_ms: 2000, sample_rate: 16000,
+        }));
+        socket.send(SPOKEN_CLIP);
         socket.send(JSON.stringify({ type: "transcript", speaker: "opponent", content: SPOKEN_OPPONENT }));
         socket.send(JSON.stringify({ type: "state", state: "idle" }));
         return;
@@ -461,6 +476,8 @@ test("a complete spoken turn sends microphone audio and renders both transcript 
   await expect.poll(() => received.filter((message) => message === "binary").length).toBeGreaterThan(0);
   await expect(dialog.locator(".voice-line.learner").getByText(SPOKEN_LEARNER)).toBeVisible();
   await expect(dialog.locator(".voice-line.opponent").getByText(SPOKEN_OPPONENT)).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-reply-started", "yes", { timeout: 3000 });
+  await expect(dialog.locator(".voice-line.opponent").filter({ hasText: SPOKEN_OPPONENT })).toHaveCount(1);
   expect(received).toContain("utterance_start");
 });
 

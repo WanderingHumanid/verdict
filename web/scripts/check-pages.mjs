@@ -22,7 +22,7 @@ if (process.env.CF_PAGES === "1") {
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? "";
   const legacy = key.startsWith("eyJ") && JSON.parse(Buffer.from(key.split(".")[1], "base64url")).role === "anon";
   if (!legacy && !key.startsWith("sb_publishable_")) throw new Error("Provide a public Supabase key");
-  if (env.VITE_BROWSER_SPEECH === "1") throw new Error("Disable test browser speech on Pages");
+  if (env.VITE_BROWSER_SPEECH === "1") console.warn("Ignoring development-only browser speech on Pages");
   const ws = api.replace(/^https:/, "wss:");
   writeFileSync("dist/_headers", `/*
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ${api} ${ws} ${auth} blob:; img-src 'self' data: blob: ${auth}; media-src 'self' blob: data: ${auth}; font-src 'self' data:

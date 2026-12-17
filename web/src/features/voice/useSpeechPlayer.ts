@@ -172,7 +172,7 @@ export function useSpeechPlayer() {
     };
   }, []);
 
-  const scheduleReady = useCallback(() => {
+  const scheduleReady = useCallback((prebufferExpired = false) => {
     const ctx = contextRef.current;
     const ready = readyRef.current;
     if (!ctx || ready.length === 0) return;
@@ -181,11 +181,12 @@ export function useSpeechPlayer() {
     // long enough either for a second sentence to be decoded or for the short
     // prebuffer window to expire, so the first sentence is not delayed.
     const firstIsSpeech = ready[0].meta.index !== null;
-    if (nextTimeRef.current === 0 && firstIsSpeech && ready.length < PREBUFFER_CLIPS) {
+    if (!prebufferExpired && nextTimeRef.current === 0 && firstIsSpeech && ready.length < PREBUFFER_CLIPS) {
       if (startTimerRef.current !== 0) return;
       startTimerRef.current = window.setTimeout(() => {
         startTimerRef.current = 0;
-        scheduleReady();
+        // Hosted TTS often returns the entire reply in a single WAV.
+        scheduleReady(true);
       }, PREBUFFER_MS);
       return;
     }
@@ -244,11 +245,12 @@ export function useSpeechPlayer() {
         if (ctx.state === "suspended") void ctx.resume().catch(() => {});
         buffer = await ctx.decodeAudioData(await audio.arrayBuffer());
       } catch {
-        return;
+        return false;
       }
       if (generation !== generationRef.current) return;
       readyRef.current.push({ buffer, meta });
       scheduleReady();
+      return true;
     },
     [context, scheduleReady],
   );
