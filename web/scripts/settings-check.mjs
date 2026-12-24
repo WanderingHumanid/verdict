@@ -1,8 +1,9 @@
+// Run against the Playwright fixture build served on port 4173.
 import { chromium } from "playwright";
 
-const BASE = "http://127.0.0.1:5173";
+const BASE = "http://127.0.0.1:4173";
 const USER_ID = "11111111-1111-4111-8111-111111111111";
-const STORAGE_KEY = "sb-sumxaudhtxtiszgxniqr-auth-token";
+const STORAGE_KEY = "sb-test-auth-token";
 const SETTINGS_KEY = `verdict-app-settings-v1-${USER_ID}`;
 
 const PROFILE = {
@@ -50,6 +51,18 @@ async function openSettings({ profileStatus = 200, profile = PROFILE } = {}) {
   const deletes = [];
   let currentProfileStatus = profileStatus;
   await page.route("**/api/**", (r) => r.fulfill({ json: { status: "ready", model_available: true, laya_available: false } }));
+  await page.route("**/api/models", (route) => route.fulfill({
+    json: {
+      local: true,
+      provider: "ollama",
+      default: "qwen3.5:4b",
+      hint: "",
+      models: [
+        { id: "qwen3.5:4b", label: "Qwen 3.5 4B", size: 3200000000, parameter_size: "4.7B", quantization: "Q4_K_M" },
+        { id: "gemma4:e4b", label: "Gemma 4 E4B", size: 5000000000, parameter_size: "8B", quantization: "Q4_K_M" },
+      ],
+    },
+  }));
   await page.route("**/storage/v1/**", (r) => r.fulfill({ json: [] }));
   await page.route("**/rest/v1/**", (route) => {
     const request = route.request();
@@ -249,3 +262,4 @@ const failed = results.filter((r) => !r.pass);
 console.log(`${results.length - failed.length}/${results.length} passed`);
 if (failed.length) console.log("FAILED: " + failed.map((f) => f.name).join(", "));
 await browser.close();
+process.exitCode = failed.length ? 1 : 0;

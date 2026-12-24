@@ -1,6 +1,6 @@
 # Fallacy detection benchmark
 
-## Latest Checkpoint
+## Detector and test sets
 
 The production detector now asks the model to assess the link between the learner's claim and support before choosing a label. This short assessment stays inside the fallacy branch. Only the grounded flags reach the learner. Each of the eight tests explains when a similar argument is reasonable. The instructions distinguish commonly confused labels, such as a sweeping claim from a small sample versus a prediction of escalating consequences. The fallacy branch no longer asks for a relevance score.
 
@@ -36,7 +36,7 @@ The original set has 40 positive examples and 10 clean ones. The 16 new examples
 
 ### How to reproduce
 
-From `ai-backend` in PowerShell, with Ollama running and the model installed, run
+Run the revised detector from `ai-backend` in PowerShell with Ollama running and the model installed.
 
 ```powershell
 $env:LLM_PROVIDER = "ollama"
@@ -45,7 +45,7 @@ uv run python evals/evaluate_fallacies.py --json
 uv run python evals/evaluate_fallacies.py --json --data evals/fallacy_pairs.jsonl
 ```
 
-Ollama 0.40.21 served `qwen3.5:4b` (ID `d8b0f5e9760c`, Q4_K_M) at temperature 0.2 before and 0.0 after, with thinking disabled and a 2,000-token output budget. The December comparisons use the production `detect_fallacies` function including quote filtering. The old evaluator called the underlying branch with a different token budget. The fresh baseline uses the prior detector from the working tree for the original set and the same detector from `0b7f0ff` for the pairs. The configured OpenAI-compatible endpoint was unavailable.
+Ollama 0.40.21 served `qwen3.5:4b` (ID `d8b0f5e9760c`, Q4_K_M) at temperature 0.2 before and 0.0 after, with thinking disabled and a 2,000-token output budget. The December comparisons use the production `detect_fallacies` function including quote filtering. The old evaluator called the underlying branch with a different token budget. The fresh baseline uses the prior detector from the working tree for the original set and the same detector from `0b7f0ff` for the pairs.
 
 Each distinct predicted label per snippet counts once. A wrong label incurs a false positive and a missed expected label incurs a false negative. A snippet hit means the expected label appeared, even alongside another prediction, or a clean snippet returned no flags without an error. The JSON files include Wilson intervals and error IDs.
 
@@ -53,7 +53,7 @@ Each distinct predicted label per snippet counts once. A wrong label incurs a fa
 
 We used the original set to refine the instructions. Neither set is independently adjudicated. Only five positives per type appear in the original set. Sampling can change results, and the evaluation checks label agreement and literal quote presence only. It cannot establish that the quote is the best evidence, that the advice helps, or that the detector works equally well across long debates or other models.
 
-## Previous Checkpoint
+## Earlier runs
 
 The three earlier runs used the original 50 snippets and the then-current evaluation script. Their raw files remain unchanged. Use the December baseline above for the direct comparison.
 

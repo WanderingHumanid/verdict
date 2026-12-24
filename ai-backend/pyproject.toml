@@ -1,7 +1,7 @@
 [project]
 name = "debate-ai-backend"
 version = "0.1.0"
-description = "Python inference service for the debate coaching demo"
+description = "Debate, speech and coaching API for Verdict"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115,<1.0",

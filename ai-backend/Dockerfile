@@ -22,7 +22,8 @@ COPY scripts/hosted.py ./scripts/hosted.py
 
 # Verification stage: the same suite the repository runs locally, with no Ollama needed.
 FROM base AS test
-RUN uv sync --frozen --no-default-groups --group dev
+RUN uv sync --frozen $EXTRAS
+COPY evals ./evals
 COPY tests ./tests
 RUN python -m pytest
 

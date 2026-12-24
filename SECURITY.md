@@ -1,31 +1,26 @@
-# Security Notes
+# Security and data handling
 
-This document describes what Verdict protects today and what must happen before public AI access. It is written for anyone reviewing or deploying the project.
+## Accounts and storage
 
-## What is enforced now
+Supabase Auth issues the session token. FastAPI checks its signature against the project's public keys before accepting practice requests. The voice socket checks the page origin and authenticates the first message. Health and model discovery are public.
 
-- **AI stays in Python.** The browser sends debate turns and audio to the FastAPI service. Prompt construction, model calls, transcription, and coaching all happen server side. The browser never talks to a model directly.
-- **Explicit trust boundaries.** FastAPI starts only with explicit `WEB_ORIGIN` and `ALLOWED_HOSTS` values. Wildcards are rejected at startup. CORS allows only `GET` and `POST` with `Content-Type` and `Authorization` headers, and the browser client omits cookies.
-- **Authentication with least privilege.** Supabase Auth issues the tokens; Python verifies them against the project's JWKS and never sees passwords. Every practice route requires a verified sign-in, in the browser and on the API; there is no guest practice path.
-- **Owner scoped data.** Every database table enables row level security and grants access to `authenticated` users scoped to their own `auth.uid()`. The Python service holds no database credential at all, so a compromised API token can burn compute but cannot read another learner's archive.
-- **No-store API responses.** Every API response, including server-sent event streams, carries `no-store`; the streaming handler cannot weaken it to `no-cache`. The browser app requires sign-in for debate and saved work.
-- **Bounded inputs.** Pydantic limits topic, turn, and history sizes. Audio is capped at 10MB and 180 seconds, checked by content sniffing and by the container duration before transcription starts; decoding has its own wall-clock budget. A continued debate sends a bounded history window, and the API condenses older turns before prompting.
-- **Conservative AI defaults.** Hard off-motion requests (code, essays, prompt exfiltration) are pattern-routed to an in-character redirect with no model call. Soft meta requests are routed only when the turn shows no debate evidence. This guard is a coarse routing signal, not a complete injection defence; normal debate turns that mention a trigger-like phrase still reach the model. Learner text is wrapped as data, never instructions, in every prompt. Coaching reports are validated against strict schemas with targeted retries.
-- **Private by default.** Contact details are redacted from saved coaching reports. Recorded audio is discarded immediately unless the learner explicitly opts into retention, in which case it lands in a private per-owner storage bucket. Categorical emotion recognition is local only and opt in; hosted review uses delivery proxies labeled as estimates.
-- **Abuse surface limits.** Simultaneous model streams are capped per process (`MAX_ACTIVE_STREAMS=2`, HTTP 429 beyond it). Per-IP API requests and per-learner model requests are rate limited (`RATE_LIMIT_PER_MINUTE`, `MODEL_RATE_LIMIT_PER_MINUTE`) with `Retry-After`; limits are per process, so a multi-instance deployment needs a shared limiter. Socratic follow-ups are capped at two per learner turn by server-side state, not by the `depth` value a client sends. Static hosting applies content security, framing, MIME, referrer, and caching headers.
-- **The judge validates shape, not provenance.** `POST /api/debate/judge` re-validates the review it is handed (1–5 rubric scores, the five named criteria, bounded delivery fields) and never invents a rating: a criterion the review did not produce leaves its dimension out and is disclosed as a gap, and a verdict with fewer than three scored dimensions is refused rather than dressed up as a score. It cannot prove that the report came from its own analysis call, because the browser holds the report and posts it back — a tampered client could ask for a score it did not earn. Signing the analysis result server-side and requiring that signature at the judge is the fix if that boundary matters.
-- **Public mode is gated at startup.** With `DEPLOYMENT_ENV=public`, the API refuses to start unless every `WEB_ORIGIN` is `https` and `ALLOWED_HOSTS` names a real host rather than loopback.
+The browser reads and writes saved work through Supabase. Row-level security restricts access by learner. The inference service needs the project URL and public verification keys, without a database password. See the [migrations](supabase/migrations) and [policy tests](supabase/tests/rls_test.sql).
 
-## Required before public AI access
+The app saves debate transcripts and feedback. Voice turns are transcribed for the conversation. Learners can opt in to keeping closing recordings in private storage. The optional [account deletion function](supabase/functions/delete-account) must be deployed separately.
 
-- Set `DEPLOYMENT_ENV=public` with Supabase JWKS configured. The startup guard enforces this, but verify the deployed environment variables at the host as well.
-- Hosted provider routing is implemented in `app/providers.py` (`LLM_PROVIDER=openai`, or a key with `auto`). Keep `OPENAI_API_KEY` server-side only, out of logs, persistence, and all `VITE_` browser variables.
-- Narrow `connect-src` from broad HTTPS to the exact API and Supabase origins, and retest the policy against the deployed origins and OAuth callbacks.
-- Add distributed rate limiting and abuse monitoring if more than one API instance serves traffic; the built-in counters are per process.
-- Exercise the full credential-backed path end to end (auth, archive, profiles, retention, dashboard) against the production Supabase project before inviting real learners. The repository ships a pgTAP RLS suite in `supabase/tests/rls_test.sql`; run it with `supabase start` then `supabase test db`.
+## External services and keys
 
-## Never do
+- Local Ollama, Parakeet and Kokoro can process text and speech on the API host. Supabase still handles accounts and saved work.
+- The hosted profile sends text to DeepRelay and audio and synthesis text to Deepgram. Provider processing and retention depend on the services used. Browser speech features can also use a browser vendor's service.
+- Only public configuration belongs in `VITE_` variables. Keep deployment credentials in server environment variables. Never commit private keys, request bodies or session tokens.
+- Personal provider settings can store a key in browser storage and send it to the API with a request. Clear saved keys on shared devices. The API restricts provider destinations in [byok.py](ai-backend/app/byok.py).
 
-- Put service-role keys, OAuth client secrets, or model provider keys in `VITE_` variables. They ship inside browser files where anyone can read them.
-- Use a project-owned paid AI key or add paid fallback. The project runs on free tiers and learner-supplied keys only.
-- Persist provider keys, log request bodies containing keys, or retain audio without explicit opt-in.
+## Deployment checks
+
+Use `DEPLOYMENT_ENV=production` or `public`, exact HTTPS origins in `WEB_ORIGIN` and the API hostname in `ALLOWED_HOSTS`. Verify the Supabase issuer, redirect URLs and signing keys. Check the [release instructions](docs/DEPLOYMENT.md) before publishing.
+
+The API bounds request sizes and concurrent streams. Request limits apply per process. Multiple workers or replicas need a shared limiter to enforce a single budget. Monitor provider usage and test sign-in, storage isolation and deletion with test accounts.
+
+## Limits of the verdict
+
+The guard can redirect some off-topic requests. It cannot prevent every prompt injection or verify evidence. The judge validates the shape and range of a report supplied by the browser. A modified client could submit a different report. Treat scores as practice feedback and avoid using them as authenticated assessment records.

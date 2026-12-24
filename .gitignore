@@ -18,6 +18,7 @@ __pycache__/
 models/
 # Local llama.cpp build used by scripts/dev.ps1 (binaries, not source)
 ai-backend/tools/
+ai-backend/.dev-logs/
 # Copied at dev/build time by web/scripts/sync-vad-assets.mjs
 web/public/vad/
 *.sqlite3
@@ -32,10 +33,17 @@ playwright-report/
 .next/
 out/
 
+# Local design notes and editor state
 DESIGN.md
+PRODUCT.md
 .agents/
 .aws/
 .codex/
 .impeccable/
-ai-backend/.dev-logs/
+.impeccable-live/
+.impeccable-live.json
+.freebuff/
+.cloud-attachments/
 
+# Only web/ is an npm project
+/package-lock.json

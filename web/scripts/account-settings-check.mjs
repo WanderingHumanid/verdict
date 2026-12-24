@@ -1,8 +1,9 @@
+// Run against the Playwright fixture build served on port 4173.
 import { chromium } from "playwright";
 
-const BASE = "http://127.0.0.1:5173";
+const BASE = "http://127.0.0.1:4173";
 const USER_ID = "11111111-1111-4111-8111-111111111111";
-const STORAGE_KEY = "sb-sumxaudhtxtiszgxniqr-auth-token";
+const STORAGE_KEY = "sb-test-auth-token";
 const SETTINGS_KEY = `verdict-app-settings-v1-${USER_ID}`;
 
 const APP_SETTINGS = {
@@ -154,3 +155,4 @@ const failed = results.filter((r) => !r.pass);
 console.log(`${results.length - failed.length}/${results.length} passed`);
 if (failed.length) console.log("FAILED: " + failed.map((f) => f.name).join(", "));
 await browser.close();
+process.exitCode = failed.length ? 1 : 0;

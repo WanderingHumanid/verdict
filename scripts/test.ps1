@@ -14,7 +14,7 @@ function Invoke-VerdictPython {
 
 Push-Location "$root\ai-backend"
 try {
-    Invoke-VerdictPython ruff check app tests scripts/local_smoke.py
+    Invoke-VerdictPython ruff check .
     Invoke-VerdictPython pytest
     if ($LocalModel) { Invoke-VerdictPython scripts.local_smoke }
 } finally {

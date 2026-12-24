@@ -7,7 +7,7 @@ Laptop GPU (5.7 GiB), 7 November 2026.
 Method: direct calls into the same graphs the API uses. The model was warmed
 first. Each review condition was run three times and the medians are shown.
 "Old caps" forces the pre-change 1,400-token cap on every review branch;
-"new caps" uses the current 700/500/600 limits. The judge is deterministic.
+"new caps" used the 700/500/600 limits in that build. The judge is deterministic.
 The plan refresh is the real model-written plan graph and verifier. Supabase
 writes and browser paint time are excluded.
 

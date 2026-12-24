@@ -21,11 +21,13 @@ jobs:
       - name: Lint
         run: uv run ruff check .
       - name: Run pytest
-        run: uv run pytest -q
+        run: uv run python -m pytest
       - name: Verify production HTTP, JWT and voice on loopback
         run: uv run python -m scripts.check_production
       - name: Validate the fallacy evaluation set
-        run: uv run python evals/evaluate_fallacies.py --check
+        run: |
+          uv run python evals/evaluate_fallacies.py --check
+          uv run python evals/evaluate_fallacies.py --check --data evals/fallacy_pairs.jsonl
 
   frontend:
     name: Frontend typecheck and build

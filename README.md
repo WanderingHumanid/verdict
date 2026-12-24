@@ -1,151 +1,99 @@
 # Verdict
 
-**Debate practice, with a point of view.**
+Verdict is a debate and presentation coach built during the **Infosys Springboard AI Internship**. Students can rehearse a motion against an AI opponent, review the reasoning in their own words and practise delivering a closing statement.
 
-Verdict is an AI debate coach for students and self-directed learners. Pick a motion, choose a side, and argue it live against an opponent with a distinct style. Then get a review of what you argued and how you sounded saying it.
+[Open Verdict](https://verdict-teams.pages.dev) · [Watch the recorded walkthrough](docs/demo.webm) · [Run locally](#run-locally) · [Explore the architecture](docs/ARCHITECTURE.md)
 
-Open [Verdict on Cloudflare Pages](https://verdict-teams.pages.dev). Practice needs a Supabase account. See the [release checklist](docs/DEPLOYMENT.md) for the hosted API, speech configuration and rollback steps.
+The app requires sign-in. The recording, screenshots and evaluation results are available without an account.
 
-![The Verdict landing page](docs/screenshots/landing.png)
+![A debate in progress against the Skeptic](docs/screenshots/arena.png)
 
-[Watch a 49 second walkthrough of a real signed-in session](docs/demo.webm).
+## A practice round
 
-## What it does
+1. **Choose a motion.** Pick a side, an opponent and a pressure level. Set the clock for 2–10 minutes.
+2. **Make a case.** Type or speak. The opponent can question an assumption, ask for evidence or challenge a consequence. A verifier checks the draft before the reply is saved.
+3. **Review the argument.** The report rates five criteria, quotes possible fallacies and suggests counterarguments. Each flagged quote must appear in a learner turn or the closing statement.
+4. **Review delivery.** Record or upload a closing statement of up to three minutes. The coach uses timestamps to point out pauses, fillers and changes in pace. The delivery room also supports standalone practice.
+5. **Practise again.** Reopen previous rounds, compare scores and work through drills based on saved reviews.
 
-- **Live debate.** Three opponents, three pressure levels, a 2 to 10 minute clock, and saved transcripts. Each reply is drafted, checked, and labelled as checked, recovered after review, or an on-motion redirect.
-- **Argument review.** Five rubric ratings, fallacy flags quoted from your own words, and five counterpoint styles.
-- **Weighted verdict.** Argument, evidence, logic, rebuttal, and communication combine 30/20/20/15/15. A dimension with no evidence is left out, and the remaining weights are rescaled and disclosed.
-- **Delivery review.** A closing take is transcribed locally, then reviewed for pace, fillers, and pauses with timestamped drills.
-- **Practice plan and progress.** Saved reviews drive focused drills, a four-week rhythm, and an analysis view with trends, strengths, and streaks.
-- **Voice debate.** Speak a turn and hear the opponent answer in a persona voice, all on your machine.
-- **Your data.** Supabase sign-in, owner-scoped storage, CSV export, print, and delete controls.
+| [Round setup](docs/screenshots/setup.png) | [Verdict](docs/screenshots/verdict.png) | [Progress](docs/screenshots/analysis.png) |
+| --- | --- | --- |
+| ![Motion and opponent selection](docs/screenshots/setup.png) | ![Score breakdown](docs/screenshots/verdict.png) | ![Analysis across saved rounds](docs/screenshots/analysis.png) |
 
-## A round, end to end
+## How the score works
 
-**Set the terms.**
+LangGraph runs the rubric, fallacy check and counterarguments in parallel. A separate scoring function weights argument (30%), evidence (20%), logic (20%), rebuttal (15%) and communication (15%). If a learner skips the closing statement, the scorecard explains the missing communication score and rescales the remaining weights. At least three dimensions are required.
 
-![Setting up a real round](docs/screenshots/setup.png)
+The [scoring rules](docs/ARCHITECTURE.md#the-weighted-verdict) explain how the transcript affects the result. The scores are for practice. The system does not verify factual claims.
 
-**Argue it live.**
+## Evaluation
 
-![A real rehearsal in the arena, with checked replies from the Skeptic](docs/screenshots/arena.png)
+On 50 author-labelled snippets, the revised fallacy detector found 34 of 40 expected labels and produced four false positives. With local `qwen3.5:4b`, precision fell from 91.2% to 89.5% while recall rose from 77.5% to 85.0%. On a separate set of eight matched pairs, it flagged two of the eight sound arguments.
 
-**Read the verdict.**
+These small development sets measure label agreement. Performance on full debates may differ. The [benchmark report](ai-backend/evals/fallacy_results_qwen3.5-4b.md) includes raw results, errors by category and reproduction commands.
 
-![The saved verdict from that round](docs/screenshots/verdict.png)
+## Run locally
 
-**Watch the record.**
+For a typed round, install Node.js 22.12+, [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/). The backend pins Python 3.12. Speech model downloads are optional.
 
-![The analysis view with real saved rounds](docs/screenshots/analysis.png)
+1. Create a Supabase project. Run [the combined SQL script](supabase/apply-all-migrations.sql) once in a new project's SQL editor. For an existing database, apply only missing [migrations](supabase/migrations) in filename order.
+2. Allow `http://127.0.0.1:5173` in the Supabase redirect settings. Set the minimum password length to 12 characters.
+3. Start Ollama and run `ollama pull qwen3.5:4b`. If using `ollama serve`, leave it running in its own terminal.
+4. Copy [ai-backend/.env.example](ai-backend/.env.example) to `ai-backend/.env` and [web/.env.example](web/.env.example) to `web/.env`. Fill in the following values.
 
-## Run it locally
+| File | Settings |
+| --- | --- |
+| `ai-backend/.env` | Set `SUPABASE_URL` to the project URL and `LLM_PROVIDER=ollama`. |
+| `web/.env` | Set `VITE_SUPABASE_URL` to the same URL and `VITE_SUPABASE_PUBLISHABLE_KEY` to the publishable key. Leave `VITE_API_BASE_URL` empty for the local proxy. |
 
-You need Node.js 20.19+ or 22.12+, Python 3.12 or 3.13, `uv`, a model source (llama.cpp locally, Ollama, or any OpenAI-compatible endpoint), and a Supabase project.
+Start the API from the repository root.
 
-Create the Supabase project, run the SQL files in `supabase/migrations/` in filename order (or paste `supabase/apply-all-migrations.sql` into the SQL Editor), allow `http://127.0.0.1:5173` as a redirect, and set a password rule of 12 or more characters.
-
-The fastest local setup serves the Q4_K_M weights with [llama.cpp](https://github.com/ggml-org/llama.cpp): put a CUDA build in `ai-backend/tools/llama.cpp/` and the GGUF (for example `Qwen3.5-4B-Q4_K_M.gguf` from Unsloth, or the blob Ollama stores for `qwen3.5:4b`) at `ai-backend/models/qwen3.5-4b-q4_k_m.gguf`, then in `ai-backend/.env` set `LLM_PROVIDER=openai`, `OPENAI_BASE_URL=http://127.0.0.1:8080/v1`, `OPENAI_MODEL=verdict-qwen35`, `OPENAI_JSON_MODE=json_schema` (loopback servers need no API key). On an RTX 4050 Laptop this measured ~45 tok/s decode single-stream and ~20 tok/s per branch with three concurrent calls (and no cliff at large context, unlike Ollama past 16k) — but only with explicit `-ngl all` and q8_0 KV (below): the default `-ngl auto` against a 64k f16 KV pool silently leaves part of the model on the CPU when desktop apps share the 6 GiB GPU, roughly halving decode and pushing a full verdict past 60s. Its 4 slots batch the review's three concurrent calls — far ahead of Ollama's parallel mode on the same weights. Duck-typing note: Ollama (`ollama pull qwen3.5:4b`, `LLM_PROVIDER=ollama`) still works as the fallback, at a 16k practical context ceiling.
-
-```bash
-# 1. Model (llama.cpp; see above for the one-time layout)
-ai-backend/tools/llama.cpp/llama-server -m ai-backend/models/qwen3.5-4b-q4_k_m.gguf \
-  -c 65536 -fa on -ctk q8_0 -ctv q8_0 -np 4 -ngl all --reasoning off \
-  --spec-type ngram-mod --alias verdict-qwen35 --host 127.0.0.1 --port 8080
-# (-c is the KV pool shared by slots: 65536 / 4 = 16384 tokens per request.
-#  -ngl all + q8_0 KV keep the whole model GPU-resident on a 6 GiB card;
-#  see the tok/s note above.)
-
-# 2. API
+```sh
 cd ai-backend
-cp .env.example .env        # set SUPABASE_URL and the llama.cpp settings above
-uv sync
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uv sync --frozen
+uv run python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, from the repository root:
+Start the web app in a second terminal from the repository root.
 
-```bash
+```sh
 cd web
-cp .env.example .env        # set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`.
+Open [the local app](http://127.0.0.1:5173), sign in and start a round. If the opponent is unavailable, check [API health](http://127.0.0.1:8000/api/health) and confirm that `ollama list` includes the selected model.
 
-From the repository root, `make api` and `make web` start the same two services. `make test` runs the backend suite and the frontend typecheck, and `make e2e` runs the Playwright suite with a mocked API.
-
-On Windows PowerShell (the Makefile targets use Unix syntax), the equivalent is:
-
-```powershell
-.\scripts\dev.ps1          # starts background services and waits for readiness
-.\scripts\dev.ps1 -ApiOnly
-.\scripts\dev.ps1 -Hosted  # DeepRelay and Deepgram
-.\scripts\dev.ps1 -Local   # local llama.cpp and speech weights
-.\scripts\test.ps1         # ruff + pytest + web typecheck
-.\scripts\test.ps1 -LocalModel  # also run a real debate, review and speech round trip
-.\scripts\test.ps1 -E2E    # also run the mocked Chromium suite
-.\scripts\stop.ps1         # stop services launched by this checkout
-```
-
-Open http://127.0.0.1:5173. Logs are in `ai-backend/.dev-logs/`. For the browser suite, run `npx.cmd playwright install chromium --only-shell` once from `web`.
-
-#### Windows presentation mode
-
-Set `DEEPRELAY_API_KEY` and `DEEPGRAM_API_KEY` in the Windows environment or the ignored `ai-backend/.env`. Set `VERDICT_PROFILE=hosted` there to make hosted mode the default for `dev.ps1`. Keep the local settings below for fallback. Never put provider secrets in the web configuration. Clear any personal model override in browser Settings to use the server selection.
-
-The hosted launcher uses DeepRelay's `deeprelay/deepseek-v4.1-flash-1214` for text, Deepgram Nova-3 for speech recognition and Aura-2 for playback. Debate text and coaching inputs go to DeepRelay. Audio and text for synthesis go to Deepgram. Both services require internet and usage credit. Sign-in and saved sessions still use Supabase.
-
-Run this optional paid rehearsal from the repository root. It uses a synthetic learner in a separate test process, generates a debate response and review, then synthesizes, transcribes and coaches a sentence. The health endpoint alone checks configuration and does not confirm credits.
-
-```powershell
-Push-Location ai-backend
-try { uv run --group tts python -m scripts.hosted --smoke } finally { Pop-Location }
-```
-
-To switch profiles, finish the current round, run `.\scripts\stop.ps1`, then `.\scripts\dev.ps1 -Local` or `.\scripts\dev.ps1 -Hosted` and refresh the browser. The local option still needs Supabase for sign-in.
-
-The Windows launcher uses `ai-backend/tools/llama.cpp/llama-server.exe` (CUDA build) and `ai-backend/models/qwen3.5-4b-q4_k_m.gguf` with `LLM_PROVIDER=openai`, `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` and `OPENAI_MODEL=verdict-qwen35` in `ai-backend/.env`. Start the stack before using `-LocalModel`. This test uses an in-process test identity and requires both speech models. The running API still requires sign-in. On a 6 GB GPU, check `ollama ps` if inference slows down. If a second copy is idle, `ollama stop qwen3.5:4b` frees its GPU memory.
-
-`uv` fetches the pinned Python 3.12 for the backend, so a system Python 3.15 is not a problem; the `tts` dependency group (Kokoro-82M v1.0 voice) is included by `uv sync --group tts` if you install dependencies yourself. Speech model weights (Parakeet STT, Kokoro-82M v1.0) are downloaded once into `ai-backend/models/` per [`docs/VOICE.md`](docs/VOICE.md); they are never committed.
-
-To run the whole stack in containers, configure Supabase in a root `.env` copied from `.env.docker.example`, then:
-
-```bash
-docker compose up --build
-```
-
-Open `http://localhost:8080`.
-
-To use a hosted model instead of Ollama, set `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` for the API. The key stays on the server. Full settings are in [`ai-backend/.env.example`](ai-backend/.env.example).
-
-## Progress
-
-| Milestone | State |
-| --- | --- |
-| 1. Setup and sessions | Complete. Learner accounts, saved and resumable rounds, and a topic bank. |
-| 2. Argument and fallacy analysis | Complete. Five ratings, eight fallacy types, and five counterpoints. [December benchmark](ai-backend/evals/fallacy_results_qwen3.5-4b.md) on 50 snippets with `qwen3.5:4b` measured 89.5% precision and 85.0% recall. |
-| 3. Debate simulation and coaching | Complete. Streaming opponent, follow-ups, memory, practice plan, and analysis dashboard. |
-| 4. Delivery, testing, deployment | Partial. Delivery analytics, tests, and Docker exist. Nothing is deployed publicly, and there is no monitoring or native PDF and Excel export. |
-
-## Architecture
-
-| Layer | Built with | Role |
-| --- | --- | --- |
-| Web | React 19, TypeScript, Vite | Interface, session state, and saved work |
-| API | Python, FastAPI, Pydantic, LangGraph | Every model call, check, and score |
-| Model | Ollama, or any OpenAI-compatible API | Replies, reviews, plans, and drills |
-| Speech | Parakeet-TDT-0.6B-v3, Kokoro-82M v1.0 (ONNX Runtime) | Local transcription and speech |
-| Data | Supabase | Sign-in, Postgres with row level security, private audio |
-
-The browser never calls a model. It sends the learner's words to the API, and the API builds each prompt, validates the reply, and returns text.
-
-The full flow, data model, scoring rules, and current limits are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Voice details are in [docs/VOICE.md](docs/VOICE.md).
+See [voice setup](docs/VOICE.md), [Windows, Docker and hosted options](docs/DEPLOYMENT.md) and [data handling](SECURITY.md). The hosted app sends debate content to DeepRelay and uses Deepgram for speech. Local inference still uses Supabase for accounts and saved work.
 
 ## Tests
 
-`make test` covers the backend and the frontend typecheck. `make e2e` covers the browser flows against a mocked API, so it needs no model or account. The workflow in `.github/workflows/ci.yml` runs lint, tests, typecheck, and build.
+The automated suites use test identities and simulated providers. They run without a Supabase project, downloaded models or paid credentials.
 
-## License
+```sh
+cd ai-backend
+uv sync --frozen
+uv run ruff check .
+uv run python -m pytest
+uv run python -m scripts.check_production
+cd ../web
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
 
-MIT. See [LICENSE](LICENSE).
+Playwright builds the React app with fixture settings and runs Chromium against mocked services. The [CI workflow](.github/workflows/ci.yml) also checks the Pages build and validates both fallacy datasets.
+
+For additional settings checks, run `npm run preview -- --port 4173` in `web` after Playwright finishes. In another terminal in `web`, run `node scripts/settings-check.mjs` and `node scripts/account-settings-check.mjs`. These scripts expect the Playwright fixture build.
+
+## Repository guide
+
+| Directory | Contents |
+| --- | --- |
+| [web](web) | React, TypeScript and Vite client, with Playwright tests |
+| [ai-backend](ai-backend) | FastAPI routes, LangGraph agents, scoring, speech and evaluations |
+| [supabase](supabase) | Database migrations, access policy tests and account deletion function |
+| [scripts](scripts) | PowerShell commands for development, testing and releases |
+| [docs](docs) | Architecture, voice setup, deployment and the recorded demo |
+
+Released under the [MIT License](LICENSE).
