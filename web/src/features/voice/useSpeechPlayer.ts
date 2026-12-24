@@ -15,14 +15,36 @@ export type PlayerState = {
   playedCaptions: number;
 };
 
-type PlaybackMeta = { index: number | null; onStart?: () => void };
-type ReadyClip = { buffer: AudioBuffer; meta: PlaybackMeta };
+type PlaybackMeta = {
+  index: number | null;
+  opener?: boolean;
+  total?: number;
+  chars?: number;
+  remainingChars?: number;
+  startWithinMs?: number;
+  playbackLeadMs?: number;
+  onStart?: () => void;
+};
+type ReadyClip = { buffer: AudioBuffer; meta: PlaybackMeta; decodedAt: number };
 
-// Give the next decoded sentence a chance to arrive before starting a reply.
-// This is deliberately small: it removes decode/network seams without making
-// the learner wait for the whole answer.
-const PREBUFFER_MS = 180;
-const PREBUFFER_CLIPS = 2;
+// Fallback for engines without measured render times. For longer answers,
+// measure the arrival rate after the first clip (which includes model startup)
+// and leave enough audio for the remaining text to render with some headroom.
+function needsMoreAudio(ready: ReadyClip[]): boolean {
+  const replies = ready[0].meta.opener ? ready.slice(1) : ready;
+  if (!replies.length) return true;
+  const first = replies[0];
+  const last = ready[ready.length - 1].meta;
+  if (first.meta.index !== 0 || last.index === null) return false;
+  if (last.total !== undefined && last.index + 1 >= last.total) return false;
+  if (replies.length === 1) return true;
+  if (!last.remainingChars) return false;
+  const elapsed = ready[ready.length - 1].decodedAt - first.decodedAt;
+  const chars = replies.slice(1).reduce((n, clip) => n + (clip.meta.chars ?? 0), 0);
+  const bufferedMs = ready.reduce((n, clip) => n + clip.buffer.duration * 1000, 0);
+  const predictedMs = last.remainingChars * elapsed / Math.max(1, chars);
+  return bufferedMs < predictedMs * 1.25 + 250;
+}
 const START_LEAD_SEC = 0.03;
 
 /**
@@ -92,7 +114,7 @@ export function useSpeechPlayer() {
   const playedRef = useRef(0);
   const generationRef = useRef(0);
   const readyRef = useRef<ReadyClip[]>([]);
-  const startTimerRef = useRef(0);
+  const releaseTimerRef = useRef(0);
   const startTimersRef = useRef<number[]>([]);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const voiceByPersonaRef = useRef<Record<string, SpeechSynthesisVoice>>({});
@@ -129,8 +151,7 @@ export function useSpeechPlayer() {
     }
     sourcesRef.current = [];
     readyRef.current = [];
-    window.clearTimeout(startTimerRef.current);
-    startTimerRef.current = 0;
+    window.clearTimeout(releaseTimerRef.current);
     for (const timer of startTimersRef.current) window.clearTimeout(timer);
     startTimersRef.current = [];
     nextTimeRef.current = 0;
@@ -172,27 +193,38 @@ export function useSpeechPlayer() {
     };
   }, []);
 
-  const scheduleReady = useCallback((prebufferExpired = false) => {
+  const scheduleReady = useCallback((finished = false, leadMs?: number) => {
+    window.clearTimeout(releaseTimerRef.current);
     const ctx = contextRef.current;
     const ready = readyRef.current;
     if (!ctx || ready.length === 0) return;
 
-    // An opener or moderator line should start immediately. A reply waits only
-    // long enough either for a second sentence to be decoded or for the short
-    // prebuffer window to expire, so the first sentence is not delayed.
-    const firstIsSpeech = ready[0].meta.index !== null;
-    if (!prebufferExpired && nextTimeRef.current === 0 && firstIsSpeech && ready.length < PREBUFFER_CLIPS) {
-      if (startTimerRef.current !== 0) return;
-      startTimerRef.current = window.setTimeout(() => {
-        startTimerRef.current = 0;
-        // Hosted TTS often returns the entire reply in a single WAV.
-        scheduleReady(true);
-      }, PREBUFFER_MS);
-      return;
-    }
-    if (startTimerRef.current !== 0) {
-      window.clearTimeout(startTimerRef.current);
-      startTimerRef.current = 0;
+    if (!finished) {
+      const firstReply = ready[0].meta.opener ? ready[1] : ready[0];
+      // Never restart the startup budget when another clip or the verified
+      // plan arrives. The server has already deducted recognition and inference.
+      const budget = firstReply?.meta.startWithinMs;
+      const left = budget === undefined ? Infinity
+        : Math.max(0, firstReply.decodedAt + budget - performance.now());
+      if (firstReply?.meta.index === 0 && leadMs !== undefined) {
+        // Generation continues while the queue waits. Delay only the deficit,
+        // then start even if the next network frame hasn't arrived yet.
+        const buffered = ready.reduce((ms, clip) => ms + clip.buffer.duration * 1000, 0);
+        const delay = Math.min(left, leadMs - buffered);
+        if (delay > 0) {
+          releaseTimerRef.current = window.setTimeout(() => scheduleReady(true), delay);
+          return;
+        }
+        // An opener is only useful when it buys time for the next clip.
+        if (ready[0].meta.opener && buffered - ready[0].buffer.duration * 1000 >= leadMs) {
+          ready.shift();
+        }
+      } else if (needsMoreAudio(ready) && left > 0) {
+        if (Number.isFinite(left)) {
+          releaseTimerRef.current = window.setTimeout(() => scheduleReady(true), left);
+        }
+        return;
+      }
     }
 
     let cursor = nextTimeRef.current > 0
@@ -232,8 +264,11 @@ export function useSpeechPlayer() {
     }
     readyRef.current = [];
     nextTimeRef.current = cursor;
-    setState({ playing: true, activeIndex: null, playedCaptions: playedRef.current });
+    setState((current) => ({ ...current, playing: true }));
   }, []);
+
+  const finishReply = useCallback(() => scheduleReady(true), [scheduleReady]);
+  const applyPlaybackLead = useCallback((ms: number) => scheduleReady(false, ms), [scheduleReady]);
 
   const enqueue = useCallback(
     async (audio: Blob, meta: PlaybackMeta) => {
@@ -248,8 +283,8 @@ export function useSpeechPlayer() {
         return false;
       }
       if (generation !== generationRef.current) return;
-      readyRef.current.push({ buffer, meta });
-      scheduleReady();
+      readyRef.current.push({ buffer, meta, decodedAt: performance.now() });
+      scheduleReady(false, meta.playbackLeadMs);
       return true;
     },
     [context, scheduleReady],
@@ -398,5 +433,5 @@ export function useSpeechPlayer() {
     setState((current) => ({ ...current, playedCaptions: 0 }));
   }, []);
 
-  return { enqueue, speak, bell, stop: clear, unlock, resetPlayed, ...state };
+  return { enqueue, finishReply, applyPlaybackLead, speak, bell, stop: clear, unlock, resetPlayed, ...state };
 }

@@ -10,6 +10,9 @@ export type VoiceCaption = {
   text: string;
   index: number;
   total?: number;
+  remaining_chars?: number;
+  start_within_ms?: number;
+  playback_lead_ms?: number;
   opener?: boolean;
   /** The fourth voice announces a phase; it is never part of the reply. */
   moderator?: boolean;
@@ -72,6 +75,7 @@ export type VoiceEvent =
   | {
       type: "reply";
       text: string;
+      playback_lead_ms?: number;
       verified: boolean;
       redirect_reason?: string | null;
       guard_pattern?: string | null;
@@ -127,6 +131,8 @@ export class VoiceClient {
       token?: string;
       onEvent: (event: VoiceEvent) => void;
       onAudio: (audio: Blob, caption?: VoiceCaption) => void | Promise<void>;
+      onAudioEnd?: () => void;
+      onPlaybackLead?: (ms: number) => void;
       onClose: (reason: string, code?: number) => void;
       onOpen: () => void;
     },
@@ -162,6 +168,17 @@ export class VoiceClient {
           // Bind that caption to the blob now, not when the decode queue reaches
           // it, or a fast following caption can relabel the earlier audio.
           if (event.type === "caption") this.pendingCaption = event as VoiceCaption;
+          // The final sentence plan can arrive while the prefetched clip
+          // is still decoding. Apply it to that clip in socket order.
+          if (event.type === "reply" && event.playback_lead_ms !== undefined) {
+            const lead = event.playback_lead_ms;
+            this.audioQueue = this.audioQueue.then(() => this.options.onPlaybackLead?.(lead));
+          }
+          // A prefetched sentence has no total. Flush even a one-sentence
+          // answer, but only after its binary frame has finished decoding.
+          if (event.type === "transcript" && event.speaker === "opponent" && !event.interrupted) {
+            this.audioQueue = this.audioQueue.then(() => this.options.onAudioEnd?.());
+          }
           this.options.onEvent(event as VoiceEvent);
         } catch {
           /* A malformed frame must not kill the session. */

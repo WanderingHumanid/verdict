@@ -182,6 +182,20 @@ def test_hosted_schema_is_sent_without_ref_markup(monkeypatch):
     )
 
 
+def test_schema_compaction_keeps_title_fields_and_constraints():
+    schema = {
+        "title": "Book",
+        "type": "object",
+        "properties": {"title": {"title": "Title", "type": "string", "minLength": 2}},
+        "required": ["title"],
+    }
+    compact = providers._inline_schema_refs(schema)
+    assert "title" not in compact
+    assert compact["properties"]["title"] == {"type": "string", "minLength": 2}
+    assert compact["required"] == ["title"]
+    assert schema["title"] == "Book"
+
+
 def test_json_object_mode_embeds_the_schema_in_the_prompt(monkeypatch):
     _env(
         monkeypatch,

@@ -282,8 +282,7 @@ def _with_json_instruction(
     putting the schema in the prompt is the whole trick. The schema JSON is
     small (~1 KB), and the total payload is far below any context limit.
     """
-    joined = " ".join(str(message.get("content", "")) for message in messages).lower()
-    if "json" in joined and schema is None:
+    if schema is None and any("json" in str(m.get("content", "")).lower() for m in messages):
         return messages
     hint = "Respond with JSON only."
     if schema is not None:
@@ -330,8 +329,13 @@ def _inline_schema_refs(schema: dict[str, Any]) -> dict[str, Any]:
                 if name not in memo:
                     memo[name] = resolve(dict(target))
                 return memo[name]
+        # Pydantic adds a display title to nearly every field. Inlining nested
+        # models repeats these labels in both the prompt and response format.
+        # Preserve actual fields called "title" (their values are schemas).
         return {
-            key: resolve(value) for key, value in node.items() if key != "$defs"
+            key: resolve(value)
+            for key, value in node.items()
+            if key != "$defs" and not (key == "title" and isinstance(value, str))
         }
 
     return resolve({key: value for key, value in schema.items() if key != "$defs"})

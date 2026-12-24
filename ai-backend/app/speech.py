@@ -78,6 +78,7 @@ ALLOWED_AUDIO_TYPES = {
 }
 _recognizer = None
 _transcribe_lock = Lock()
+_load_lock = Lock()
 
 
 class AudioValidationError(ValueError):
@@ -289,6 +290,11 @@ def _language() -> str | None:
 
 def load_recognizer():
     """The process-wide Parakeet recognizer, loaded lazily on first use."""
+    with _load_lock:
+        return _load_recognizer()
+
+
+def _load_recognizer():
     global _recognizer
     if _recognizer is not None:
         return _recognizer

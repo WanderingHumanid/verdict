@@ -171,8 +171,32 @@ def test_prefetched_audio_arrives_before_the_reply_event_without_duplication():
         "And what happens in year three?",
     ]
     assert result.audio_sentences == 3
+    captions = [frame for kind, frame in recorder.frames if kind == "audio"]
+    assert 0 <= captions[0]["start_within_ms"] <= 4500
+    assert "start_within_ms" not in captions[1]
+    assert captions[1]["remaining_chars"] == len("And what happens in year three?")
+    assert captions[2]["remaining_chars"] == 0
     assert result.reply == REPLY
     assert result.timings["extra"]["prefetched"] is True
+
+
+def test_slow_recognition_leaves_no_extra_prebuffer_delay():
+    recorder = Recorder()
+    _run(recorder, stt_ms=4600, respond=_responder())
+    first = next(event for kind, event in recorder.frames if kind == "audio")
+    assert first["start_within_ms"] == 0
+
+
+def test_playback_lead_accounts_for_each_deadline_and_skips_unmeasured_engines():
+    clip = AudioClip(b"", "x" * 100, 24000, 5000, render_ms=3000)
+    hint = voice_pipeline._playback_hint
+    assert hint(None, ["more"]) == {}
+    assert hint(AudioClip(b"", "text", 24000, 1000), ["more"]) == {}
+    assert hint(clip, []) == {"playback_lead_ms": 0}
+    # A long following sentence after a brief one can be the tightest deadline.
+    assert hint(clip, ["x" * 10, "x" * 100]) == {"playback_lead_ms": 4075}
+    # When the long sentence comes first its playback covers all later speech.
+    assert hint(clip, ["x" * 100, "x" * 10]) == {"playback_lead_ms": 4100}
 
 
 def test_each_sentence_is_synthesised_and_sent_separately():
@@ -350,6 +374,23 @@ def test_the_played_count_is_not_used_as_a_sentence_index():
     assert heard == "One."
 
 
+def test_interrupt_does_not_record_a_buffered_prefix():
+    recorder = Recorder()
+    control = TurnControl()
+
+    async def respond(_state):
+        yield ("draft_sentence", "The browser is still buffering.")
+        while not recorder.captions():
+            await asyncio.sleep(0)
+        control.cancel(played=0)
+        await asyncio.sleep(0.4)
+        yield ("final_delta", "Never heard.")
+
+    result = _run(recorder, respond=respond, control=control)
+    assert result.interrupted
+    assert result.spoken == recorder.transcript() == ""
+
+
 def test_an_interrupt_during_the_graph_never_invents_a_reply():
     control = TurnControl()
 
@@ -451,6 +492,19 @@ def test_the_opener_plays_before_the_reply_is_ready_and_carries_no_argument():
     assert first_audio["text"] in OPENER_LINES["skeptic"]
     assert "?" not in first_audio["text"]
     assert len(first_audio["text"].split()) <= 6
+
+
+def test_warming_one_persona_only_renders_its_own_lines_once():
+    engine = FakeEngine()
+    cache = OpenerCache(engine)
+
+    async def warm():
+        await asyncio.gather(cache.warm("skeptic"), cache.warm("skeptic"))
+        assert await cache.take("diplomat") is None
+        assert await cache.take("skeptic") is not None
+
+    asyncio.run(warm())
+    assert engine.calls == [(line, "skeptic") for line in OPENER_LINES["skeptic"]]
 
 
 def test_openers_do_not_repeat_back_to_back():

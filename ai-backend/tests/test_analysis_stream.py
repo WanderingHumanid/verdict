@@ -37,7 +37,7 @@ def test_the_rubric_is_streamed_before_the_slower_review_branches(monkeypatch):
         # The other branches deliberately wait until the rubric has been yielded.
         await release.wait()
         if model is FallacyBranch:
-            return FallacyBranch(fallacies=[]), ""
+            return FallacyBranch(assessment="No faulty inference.", fallacies=[]), ""
         return (
             CounterBranch(
                 counterarguments=[

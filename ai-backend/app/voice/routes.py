@@ -24,9 +24,12 @@ from ..delivery import analyze_delivery
 from ..providers import use_model
 from ..rate_limit import model_limiter, request_limiter
 from ..speech import (
+    STT_PROVIDER,
     AudioValidationError,
     TranscriptionTimeoutError,
     TranscriptionUnavailableError,
+    load_recognizer,
+    parakeet_files_present,
 )
 from .cue import delivery_cue, delivery_summary
 from .openers import OpenerCache
@@ -34,7 +37,7 @@ from .pipeline import TurnControl, TurnHooks, run_turn
 from .recognition import check_utterance
 from .session import VoiceSession
 from .stt import transcribe_utterance, voice_model_name
-from .tts import AudioClip, SpeechEngine, build_engine, persona_voice_descriptions
+from .tts import AudioClip, KokoroEngine, SpeechEngine, build_engine, persona_voice_descriptions
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -55,6 +58,18 @@ def speech() -> tuple[SpeechEngine, OpenerCache]:
         _engine = build_engine()
         _openers = OpenerCache(_engine)
     return _engine, _openers
+
+
+async def warm_local_voice() -> None:
+    """Move local voice and recognition startup out of the first spoken turn."""
+    try:
+        engine, _ = speech()
+        if isinstance(engine, KokoroEngine):
+            await asyncio.to_thread(engine.warm)
+        if STT_PROVIDER == "local" and parakeet_files_present():
+            await asyncio.to_thread(load_recognizer)
+    except Exception as error:  # noqa: BLE001 - the first request can retry
+        logger.warning("Could not preload Kokoro: %s", error)
 
 
 def allowed_origins() -> list[str]:
@@ -81,7 +96,6 @@ class VoiceConnection:
         self._control: TurnControl | None = None
         self._utterance_meta: dict[str, Any] = {}
         self._pending: dict[str, Any] | None = None
-        self._warmed = False
         # A learner may bring their own key; it lives only on this socket.
         self.byok = None
 
@@ -110,10 +124,6 @@ class VoiceConnection:
                 "turn_end_ms": int(os.getenv("VOICE_TURN_END_MS", "1100")),
             }
         )
-        if self.engine.available and not self._warmed:
-            self._warmed = True
-            # Pre-render the opener clips once, off the critical path.
-            asyncio.create_task(self.openers.warm())
         while True:
             message = await self.websocket.receive()
             if message["type"] == "websocket.disconnect":
@@ -155,6 +165,11 @@ class VoiceConnection:
                     }
                 )
             self.session.configure(payload)
+            opponent_opens = self.session.learner_position == "against" and not self.session.history
+            if self.engine.available and not isinstance(self.engine, KokoroEngine) and not getattr(
+                self.engine, "batch", False
+            ):
+                asyncio.create_task(self.openers.warm(self.session.persona))
             await self.send(
                 {
                     "type": "started",
@@ -166,7 +181,7 @@ class VoiceConnection:
             )
             # The For side opens. For a fresh Against session, let the
             # opponent make that opening before accepting the learner's turn.
-            if self.session.learner_position == "against" and not self.session.history:
+            if opponent_opens:
                 self._turn = asyncio.create_task(self._answer(None))
 
         elif kind == "utterance_start":
@@ -414,7 +429,7 @@ class VoiceConnection:
                     latest,
                     hooks=TurnHooks(emit=self.send, audio=self.send_audio),
                     engine=self.engine,
-                    openers=self.openers,
+                    openers=None if isinstance(self.engine, KokoroEngine) else self.openers,
                     control=control,
                     speech_end_ms=speech_end_ms,
                     received_at_ms=received_at_ms,

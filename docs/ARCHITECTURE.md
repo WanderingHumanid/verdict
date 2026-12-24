@@ -14,7 +14,7 @@ Browser (React + Vite, port 5173)
   v
 FastAPI (Python, port 8000)
   |-- Ollama (port 11434) or any OpenAI-compatible API
-  |-- Parakeet STT and Pocket TTS (sherpa-onnx), in process on the CPU
+  |-- Parakeet STT and Kokoro-82M v1.0 (ONNX Runtime), in process on the CPU
   v
 Supabase
   |-- Auth
@@ -46,7 +46,7 @@ The reply streams into the transcript. The turn, the reply, and the diagnostics 
 `POST /api/debate/analyze/stream` runs a LangGraph graph that fans out into three branches and merges them into one report:
 
 - **Rubric.** Five 1 to 5 ratings with a note for each: clarity, relevance, evidence strength, logical consistency, and persuasiveness.
-- **Fallacy check.** Eight fallacy types, each grounded in a quote from the learner's exact words. A quote that cannot be matched is disclosed as a gap instead of silently disappearing.
+- **Fallacy check.** The model assesses the inference against eight reasoning tests before returning flags. Only exact spans from a single learner turn or closing take survive. Duplicate label and quote pairs collapse into one finding. Unmatched quotes produce a review gap.
 - **Counterpoints.** One Logical, Evidence-based, Ethical, Practical, and Policy counterpoint, each with a challenge question.
 
 The rubric branch streams as soon as it lands so the scores can paint early. The other branches merge when complete. A branch the model cannot finish is reported as a named gap, not filled with invented content. Contact details are redacted before a report is saved.
@@ -109,7 +109,7 @@ The important points:
 
 - Transcription and speech run on this machine. No hosted speech service receives the audio.
 - Voice turns and delivery review share one Parakeet-TDT-0.6B-v3 int8 recognizer; long recordings decode in silence-delimited chunks of at most 20 s.
-- Pocket TTS speech synthesis runs on the CPU, which keeps the GPU free for the language model.
+- Kokoro-82M v1.0 speech synthesis runs on the CPU, which keeps the GPU free for the language model.
 - The socket authenticates with the learner's session token and checks the page origin.
 - Voice mode is not full duplex. Barge-in cuts the reply, and the words actually heard are kept.
 
@@ -211,13 +211,14 @@ The Docker stack builds the API and web images and runs Ollama alongside them. S
 
 ## 13. Measurement and its limits
 
-The repository ships three small hand-labelled sets, each with its own scoring script:
+The repository includes four small labelled sets.
 
 - A 24-turn tactic tuning set.
 - A separate 30-turn held-out check with acceptable alternatives.
 - A 50-snippet fallacy set.
+- Eight pairs of flawed and clean arguments scored by the same script.
 
-The fallacy set is the most useful baseline. On `qwen3.5:4b`, three runs measured 73.7 to 77.8% precision and 35.0 to 45.0% recall. The detector is conservative: a missed fallacy is preferred to a false accusation. That is still weak recall, and it is the weakest measured part of the analysis.
+On 50 author-labelled snippets with local `qwen3.5:4b`, precision changed from 91.2% to 89.5%, recall from 77.5% to 85.0%, and F1 from 83.8% to 87.2%. See the [December benchmark](../ai-backend/evals/fallacy_results_qwen3.5-4b.md) for the separate paired check and raw runs.
 
 A scorecard timing run measured the complete review wait falling from 80.2 s to 31.1 s after the practice-plan refresh moved off the critical path. A re-run on 23 November 2026 (Ollama 0.32.15, model fully resident in VRAM) measured the complete review at about 17 s and the deterministic judge at 6 ms; the earlier figures were taken under VRAM contention, which offloads most of the model to CPU. The closing-take flow also removes a second full analysis pass; its end-to-end total has not been separately benchmarked.
 
@@ -229,7 +230,7 @@ None of these numbers measure learning or coaching quality. They measure agreeme
 - One role only: learner. No coach, educator, or admin views.
 - No scheduling and no named debate formats. A round is one free-form exchange.
 - No claim or evidence extraction and no credibility scoring.
-- Fallacy recall is weak, as above.
+- Fallacy checks use short development examples. Accuracy on long debates is unknown.
 - Delivery review uses the transcript: pace, fillers, pauses, and repeats. It does not measure pitch, volume, confidence, engagement, or emotion.
 - Exports are CSV and browser print. There is no native PDF or Excel generation.
 - There are no notifications.

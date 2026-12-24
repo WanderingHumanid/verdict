@@ -79,6 +79,24 @@ class _Cancelled(Exception):
     """Internal signal: the turn was interrupted before a reply existed."""
 
 
+def _playback_hint(clip: AudioClip | None, remaining: list[str]) -> dict[str, int]:
+    """Audio needed in the queue to cover each upcoming synthesis deadline."""
+    if not clip or not clip.render_ms or not clip.text:
+        return {}
+    if not remaining:
+        return {"playback_lead_ms": 0}
+    # Allow for variation in CPU load and pronunciation. Estimate the time
+    # earned by playing each future clip conservatively (at most 50 ms/char).
+    render_rate = max(30, clip.render_ms / len(clip.text)) * 1.25
+    speech_rate = min(50, clip.duration_ms / len(clip.text))
+    needed = elapsed = 0.0
+    for sentence in remaining:
+        elapsed += render_rate * len(sentence) + 100
+        needed = max(needed, elapsed)
+        elapsed -= speech_rate * len(sentence)
+    return {"playback_lead_ms": round(needed + 250)}
+
+
 def _public_diagnostics(raw: str | None) -> dict:
     if not raw:
         return {}
@@ -118,12 +136,19 @@ async def run_turn(
     prefix_gate = asyncio.Event()
     prefix_text = ""
     prefix_sent = False
+    prefix_clip: AudioClip | None = None
     prefix_task: asyncio.Task | None = None
     audio_sentences = 0
 
+    def start_budget() -> dict[str, int]:
+        # Include recognition and any hands-free confirmation time. Reserve
+        # half a second for transport, decoding and device output.
+        elapsed = _wall_elapsed(speech_end_ms, stt_ms + _elapsed(started))
+        return {"start_within_ms": max(0, 4500 - elapsed)}
+
     async def speak_prefetched(sentence: str) -> None:
         """Render and send the first sentence while the rest of the turn runs."""
-        nonlocal prefix_sent, audio_sentences
+        nonlocal prefix_sent, prefix_clip, audio_sentences
         await prefix_gate.wait()
         if control.cancelled:
             return
@@ -131,8 +156,9 @@ async def run_turn(
         if clip is None or control.cancelled:
             return
         await hooks.emit({"type": "state", "state": "speaking"})
-        await _send_caption(hooks, clip, {"index": 0})
+        await _send_caption(hooks, clip, {"index": 0, **start_budget()})
         prefix_sent = True
+        prefix_clip = clip
         audio_sentences += 1
         timings.audio_ms += clip.duration_ms
         if timings.first_audio_ms == 0:
@@ -161,7 +187,7 @@ async def run_turn(
         _collect(events, offer_prefetch if prefetch else None)
     )
 
-    # The opener plays while the graph works; it carries no argument content.
+    # Send the opener early so the player can decode it while the graph works.
     if openers is not None and engine.available and not batched and not control.cancelled:
         clip = await openers.take(session.persona)
         if clip is not None:
@@ -184,9 +210,10 @@ async def run_turn(
                 await prefix_task
         timings.total_ms = _elapsed(started)
         timings.interrupted = True
-        spoken = [prefix_text] if prefix_sent else []
-        content = f"{' '.join(spoken)} {INTERRUPTED_MARK}".strip() if prefix_sent else ""
-        if prefix_sent:
+        # A sent prefix may still be buffered when the learner interrupts.
+        spoken = [prefix_text] if prefix_sent and control.played != 0 else []
+        content = f"{prefix_text} {INTERRUPTED_MARK}".strip() if spoken else ""
+        if spoken:
             session.record_opponent(content)
             session.interrupted_turns += 1
         await hooks.emit(
@@ -203,7 +230,8 @@ async def run_turn(
     timings.draft_ms = int(diagnostics.get("draft_ms") or 0)
     timings.verify_ms = int(diagnostics.get("review_ms") or 0)
 
-    sentences = split_sentences(reply)
+    # Keep repaired answers short enough to start at a natural clause boundary.
+    sentences = split_sentences(reply, max_words=14 if not batched else 34)
     if prefix_sent:
         normalized_prefix = " ".join(prefix_text.split())
         normalized_reply = " ".join(reply.split())
@@ -213,12 +241,13 @@ async def run_turn(
         else:
             remainder = normalized_reply
             reply = f"{normalized_prefix} {normalized_reply}".strip()
-        sentences = [normalized_prefix, *split_sentences(remainder)]
+        sentences = [normalized_prefix, *split_sentences(remainder, max_words=14)]
     timings.sentences = len(sentences)
     await hooks.emit(
         {
             "type": "reply",
             "text": reply,
+            **_playback_hint(prefix_clip, sentences[1:]),
             "verified": bool(diagnostics.get("verified")),
             "redirect_reason": diagnostics.get("redirect_reason"),
             "guard_pattern": diagnostics.get("guard_pattern"),
@@ -303,7 +332,19 @@ async def run_turn(
                     pending_clip = asyncio.create_task(
                         engine.synthesise(sentences[next_index], session.persona)
                     )
-                await _send_caption(hooks, clip, {"index": index, "total": len(sentences)})
+                # The player can estimate the rendering work still ahead without
+                # guessing sentence boundaries from the displayed Markdown.
+                await _send_caption(
+                    hooks,
+                    clip,
+                    {
+                        "index": index,
+                        "total": len(sentences),
+                        "remaining_chars": sum(len(s) for s in sentences[next_index:]),
+                        **(start_budget() if index == 0 else {}),
+                        **_playback_hint(clip, sentences[next_index:]),
+                    },
+                )
                 spoken.append(sentence)
                 audio_sentences += 1
                 timings.audio_ms += clip.duration_ms

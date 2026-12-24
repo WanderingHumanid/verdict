@@ -526,6 +526,75 @@ test("the keyboard toggles the microphone with Space", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Tap again to send your spoken turn" })).toHaveCount(0);
 });
 
+for (const measured of [true, false]) {
+  test(`a delayed second sentence plays continuously with ${measured ? "measured" : "fallback"} buffering`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const start = AudioBufferSourceNode.prototype.start;
+      const clips: { at: number; duration: number }[] = [];
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args);
+        if (!this.buffer) return;
+        clips.push({ at: args[0] ?? 0, duration: this.buffer.duration });
+        document.body.dataset.clips = JSON.stringify(clips);
+      };
+    });
+    await mockDebateApi(page);
+    await startRehearsal(page);
+    let release: () => void = () => {};
+    const first = "That is a fair point.";
+    const second = "Who would cover the cost of the extra staff?";
+    await page.routeWebSocket(/\/ws\/voice/, (socket) => {
+      const send = (event: object) => socket.send(JSON.stringify(event));
+      const clip = (text: string, index: number, extra = {}) => {
+        send({ type: "caption", text, index, duration_ms: 2000, sample_rate: 16000, ...extra });
+        socket.send(SPOKEN_CLIP);
+      };
+      socket.onMessage((message) => {
+        if (typeof message !== "string") return;
+        const { type } = JSON.parse(message);
+        if (type === "auth") send({ type: "authenticated" });
+        if (type !== "start") return;
+        send({ type: "ready", tts: "kokoro", persona_voices: {}, recognition: "local", turn_end_ms: 1100 });
+        send({ type: "started", topic: "Test motion", persona: "skeptic", reply_length: "standard" });
+        send({ type: "state", state: "thinking" });
+        send({ type: "state", state: "speaking" });
+        clip("One moment.", -1, { opener: true });
+        clip(first, 0);
+        send({
+          type: "reply", text: first + " " + second, verified: true,
+          // Two 2s clips need 500ms more lead, well before the next frame.
+          playback_lead_ms: measured ? 4500 : undefined,
+        });
+        release = () => {
+          clip(second, 1, { total: 2, remaining_chars: 0 });
+          send({ type: "transcript", speaker: "opponent", content: first + " " + second });
+          send({ type: "state", state: "listening" });
+        };
+      });
+    });
+    await page.getByRole("button", { name: "Open voice debate" }).click();
+    const room = page.locator(".voice-room");
+    await expect(room).toHaveClass(/is-speaking/);
+    if (measured) {
+      await expect(page.locator("body")).toHaveAttribute("data-clips", /duration/, { timeout: 2000 });
+      expect(JSON.parse((await page.locator("body").getAttribute("data-clips"))!)).toHaveLength(2);
+    } else {
+      await page.waitForTimeout(2400);
+      expect(await page.locator("body").getAttribute("data-clips")).toBeNull();
+    }
+    release();
+    await expect.poll(async () => JSON.parse(await page.locator("body").getAttribute("data-clips") ?? "[]").length).toBe(3);
+    const clips = JSON.parse((await page.locator("body").getAttribute("data-clips"))!);
+    for (const i of [1, 2]) {
+      expect(clips[i].at).toBeCloseTo(clips[i - 1].at + clips[i - 1].duration, 5);
+    }
+    await expect(room).toHaveClass(/is-speaking/);
+    await expect(room.locator(".voice-caption-copy")).toHaveText(first);
+    await expect(room.locator(".voice-caption-copy")).toHaveText(second);
+    await expect(room).toHaveClass(/is-listening/);
+  });
+}
+
 test("a lagging playback queue never duplicates the opponent's reply", async ({ page }) => {
   const first = "First, the ban changes the corridor.";
   const second = "Second, attention has to be measured.";
@@ -950,6 +1019,46 @@ test("a voice closing take is handed from the room to the verdict review", async
   // review in this test is intentionally outside the mocked surface.
   await expect.poll(() => transcribeCalls).toBe(1);
   await expect(page.getByRole("alert")).toContainText(/outside this rehearsal test/i);
+});
+
+test("review sections appear out of order without starting the judge early", async ({ page }) => {
+  await mockDebateApi(page);
+  let judgments = 0;
+  await page.route("**/api/debate/judge", (route) => {
+    judgments++;
+    return route.abort();
+  });
+  await startRehearsal(page);
+  await submitCase(page, "Schools should ban phones because attention improves in class.");
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).endsWith("/api/debate/analyze/stream")) return original(input, init);
+      const body = new ReadableStream({
+        start(controller) {
+          const send = (event: string, fields: object) => {
+            const part = { ratings: null, strengths: [], next_steps: [], fallacies: [], counterarguments: [], gaps: [], ...fields };
+            controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(part)}\n\n`));
+          };
+          send("counterpoints", { counterarguments: [{ kind: "Logical", response: "A ban may shift distractions.", question: "How would you check?" }] });
+          send("fallacies", { fallacies: [{ label: "Hasty Generalization", quote: "attention improves", explanation: "No evidence.", revision: "Cite a study." }] });
+          send("rubric", { ratings: { clarity: { score: 4, note: "Clear claim." } }, strengths: ["Clear structure."] });
+          // Hold the score-ready review until the learner stops the run.
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+    };
+  });
+  await page.getByRole("button", { name: "Finish & review" }).click();
+  await page.getByRole("button", { name: /Tap again to finish/ }).click();
+  await page.getByRole("button", { name: "Skip the take" }).click();
+  await page.getByRole("button", { name: /Skip — see my scores/ }).click();
+  await expect(page.getByText("Clear structure.")).toBeVisible();
+  await page.getByText("Counterpoints", { exact: true }).click();
+  await expect(page.getByText("A ban may shift distractions.")).toBeVisible();
+  await page.getByText("Logic watch", { exact: true }).click();
+  await expect(page.getByText("Hasty Generalization")).toBeVisible();
+  expect(judgments).toBe(0);
 });
 
 test("the score run can be stopped and resumed from the verdict", async ({ page }) => {

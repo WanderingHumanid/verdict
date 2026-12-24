@@ -1,6 +1,5 @@
 """The opponent turn: guard, memory, planner, draft, verifier, reviser, fallback."""
 
-import asyncio
 import json
 import logging
 import re
@@ -37,12 +36,15 @@ def _first_stable_sentence(text: str) -> str | None:
     A one- or two-word opener ("Fine.") is joined to the next sentence, matching
     ``voice.tts.split_sentences``, so the prefetched caption is not a fragment.
     """
-    parts = [part.strip() for part in _SENTENCE_BOUNDARY.split(text) if part.strip()]
+    parts = _SENTENCE_BOUNDARY.split(text.strip(), maxsplit=2)
     if len(parts) < 2:
         return None
     first = parts[0]
     if len(first.split()) >= _PREFIX_MIN_WORDS:
         return first
+    # After a short opener the next token alone isn't a complete sentence.
+    if len(parts) < 3:
+        return None
     merged = f"{first} {parts[1]}".strip()
     return merged if len(merged.split()) >= _PREFIX_MIN_WORDS else None
 
@@ -268,7 +270,9 @@ async def planner_node(state: DebateState) -> DebateState:
             history,
             state.get("latest"),
         )
-    if tactic:
+    # A second generation for a private brief can consume most of a spoken
+    # turn's latency budget. Keep the selected move and plan in the draft.
+    if tactic or state.get("voice"):
         return {"tactic": tactic, "brief": None}
 
     brief = await plan_brief(
@@ -464,13 +468,16 @@ async def respond_stream(
     token_limit = _token_limit(request)
     private_context = _private_context(state, history)
     prefetched_sentence: str | None = None
+    check_prefix = voice_prefetch
     draft_started = perf_counter()
     async for delta in stream(messages, temperature=0.75, num_predict=token_limit):
         clean = scrubber.feed(delta)
         if clean:
             assembled.append(clean)
-            if voice_prefetch and prefetched_sentence is None:
+            if check_prefix:
                 candidate = _first_stable_sentence("".join(assembled))
+                # A complete opening cannot change as the draft grows.
+                check_prefix = candidate is None
                 if candidate and not inspect_prefix(
                     candidate,
                     latest=state.get("latest"),
@@ -510,7 +517,8 @@ async def respond_stream(
                 learner_position=state.get("learner_position", "for"),
                 difficulty=state.get("difficulty", "challenge"),
                 latest=state.get("latest"),
-                max_words=word_limit,
+                max_words=(24 if request.reply_length == "concise" else 36)
+                if request.spoken else word_limit,
             )
             revision_attempts = attempt
             if revised is None:
@@ -583,6 +591,7 @@ async def respond_stream(
 
 
 async def _stream_final_reply(reply: str) -> AsyncIterator[ReplyEvent]:
-    for start in range(0, len(reply), 42):
-        yield ("final_delta", reply[start : start + 42])
-        await asyncio.sleep(0.015)
+    # Verification already buffered the whole turn. Both SSE and voice can
+    # consume it immediately, without simulating a second token stream.
+    if reply:
+        yield ("final_delta", reply)

@@ -125,7 +125,7 @@ function sentencesOf(text: string) {
 
 export function VoiceRoom({ topic, position, persona, difficulty, preferences, model = DEFAULT_LOCAL_MODEL, adaptiveTactics, replyLength, streamReplies, streamRepliesDefault, onStreamRepliesChange, onRememberStreamReplies, onTypeInstead, accessToken, history = [], onTurn, onClose, onSignIn, secondsLeft = null, roundSeconds = null, roundOver = false, onFinishRound }: Props) {
   const titleId = useId();
-  const [status, setStatus] = useState<Status>("connecting");
+  const [serverStatus, setStatus] = useState<Status>("connecting");
   const [lines, setLines] = useState<Line[]>(() => history.map((line) => ({
     id: crypto.randomUUID(),
     speaker: line.speaker,
@@ -180,6 +180,12 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
   const streamRepliesRef = useRef(streamReplies);
   streamRepliesRef.current = streamReplies;
   const player = useSpeechPlayer();
+  // The socket is ready for input as soon as it sends the last frame.
+  // Keep the microphone paused until the browser has actually played it.
+  const status = serverStatus === "listening" && player.playing ? "speaking" : serverStatus;
+  useEffect(() => {
+    if (status === "listening") setCaption("");
+  }, [status]);
 
   const appendLine = useCallback(
     (speaker: "learner" | "opponent", content: string, interrupted = false) => {
@@ -370,7 +376,6 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
             turnAudioRef.current = { captions: 0, started: 0, audioMs: 0, closed: false };
           }
           if (event.state === "listening") {
-            setCaption("");
             setReply("");
             lastReplyRef.current = "";
             // A delivered transcript may still be waiting for its last
@@ -439,7 +444,6 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           break;
         case "caption":
           if (!event.opener && !event.moderator) {
-            setCaption(event.text);
             turnAudioRef.current.captions += 1;
             turnAudioRef.current.audioMs += event.duration_ms || 0;
           }
@@ -535,6 +539,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           }
           break;
         case "error":
+          player.stop();
           finalizePending();
           setError(event.message);
           if (event.recoverable) setHeardNote(event.message);
@@ -576,6 +581,8 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
         });
       },
       onEvent: (event) => handleEventRef.current(event),
+      onAudioEnd: player.finishReply,
+      onPlaybackLead: player.applyPlaybackLead,
       onAudio: async (blob, caption) => {
         // A late clip must never play over the closing take's microphone.
         if (roundOverRef.current) return;
@@ -587,6 +594,12 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
           // A moderator line is not part of the reply: it must start at once
           // and must never count as a caption the learner heard.
           index: meta && !meta.opener && !meta.moderator ? meta.index : null,
+          opener: meta?.opener,
+          total: meta?.total,
+          chars: meta?.text.length,
+          remainingChars: meta?.remaining_chars,
+          startWithinMs: meta?.start_within_ms,
+          playbackLeadMs: meta?.playback_lead_ms,
           onStart: () => {
             if (meta && !meta.opener && !meta.moderator && meta.index >= 0) {
               setCaption(meta.text);
@@ -601,6 +614,7 @@ export function VoiceRoom({ topic, position, persona, difficulty, preferences, m
       },
       onClose: (reason, code) => {
         if (epoch !== connectionEpochRef.current) return;
+        player.stop();
         window.clearTimeout(connectionTimerRef.current);
         setCanReconnect(code !== 4401 && code !== 4403);
         setStatus("closed");

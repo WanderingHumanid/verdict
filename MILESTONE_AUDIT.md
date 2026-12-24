@@ -32,7 +32,7 @@ named debate formats; those are recorded as product decisions, not defects.
 | Argument scoring systems | Done with deviations | `app/agents/judge.py`, weighted 30/20/20/15/15; the judge receives the motion and the selected side, and a deterministic reading of the opening case and closing take caps argument at 2/5 when they plainly argue the opposite side; rebuttal is read from every reply the learner made after their opening case, counting a reply as taken up when it reuses the opponent's terms and as developed only when it also answers the point, and a dimension with no evidence is omitted with the remaining weights renormalized and disclosed; a rubric rating the review never produced is omitted too, never replaced with a neutral 3. Because a renormalized round is not on the same scale as a full one, the verdict's weighted rank compares only rounds that scored the same dimensions; ties share a rank |
 | Debate feedback reports | Done | Verdict view, CSV export, print report |
 
-**Verdict: complete with deviations.** The analysis is rubric ratings and quote-grounded fallacies; there is no claim extraction or evidence grading. Fallacy accuracy is measured on 50 author-labelled snippets with `qwen3.5:4b`: 73.7–77.8% precision but only 35.0–45.0% recall across three runs (see `evals/fallacy_results_qwen3.5-4b.md`). The detector is conservative and misses most straw man, slippery slope and circular reasoning examples, which is the weakest measured part of the analysis.
+**Verdict: complete with deviations.** The analysis is rubric ratings and quote-grounded fallacies; there is no claim extraction or evidence grading. On 50 author-labelled snippets with local `qwen3.5:4b`, precision changed from 91.2% to 89.5%, recall from 77.5% to 85.0%, and F1 from 83.8% to 87.2%. See the [December benchmark](ai-backend/evals/fallacy_results_qwen3.5-4b.md) for the results by type.
 
 ## Milestone 3 — AI debate simulation and coaching
 
@@ -110,9 +110,9 @@ window. Those are the next architectural steps, not gaps against the milestones.
    session that walks from sign-in through the practice desk, analysis and archive to the saved
    verdict, so it shows the interface but is not a demo anyone can try. Do not expose the
    guest-mode API publicly.
-4. Fallacy recall is weak: 35–45% at 73.7–77.8% precision on 50 author-labelled snippets with one
-   local model. The set is small and author-labelled, only one model was measured, and a correct
-   label does not prove the quote is the best span. Raw runs are in `ai-backend/evals/`.
+4. Fallacy detection has been measured on small development sets with one local model.
+   A matching label does not establish quote quality or coaching effectiveness.
+   Raw results are in `ai-backend/evals/`.
 5. `ruff check app tests` passes with no findings.
 6. The current README screenshots are captures from a real signed-in session and that learner's
    saved archive, including a live round against `qwen3.5:4b` and its saved verdict. `docs/demo.webm`

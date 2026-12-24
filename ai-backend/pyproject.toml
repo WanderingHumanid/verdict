@@ -22,14 +22,19 @@ laya = [
 
 [dependency-groups]
 dev = ["pytest>=8.0,<10.0", "ruff>=0.6,<1.0"]
-# Local speech runs on sherpa-onnx: Parakeet-TDT-0.6B-v3 int8 for STT, Pocket
-# TTS int8 for playback. Model files are downloaded separately; see docs/VOICE.md.
+# Local speech uses Parakeet for STT and Kokoro v1.0 for playback.
+# Pocket remains optional. Model files are downloaded separately; see docs/VOICE.md.
 # `av` decodes browser containers (webm/m4a) to the 16 kHz PCM sherpa needs.
 stt = ["sherpa-onnx>=1.13,<3.0", "av>=12,<14", "numpy>=1.26,<3.0"]
-tts = ["sherpa-onnx>=1.13,<3.0", "soundfile>=0.12,<1.0", "numpy>=1.26,<3.0"]
+tts = [
+    "sherpa-onnx>=1.13,<3.0",
+    "soundfile>=0.12,<1.0",
+    "numpy>=1.26,<3.0",
+    "kokoro-onnx==0.4.9",
+]
 
 [tool.uv]
-default-groups = ["dev", "stt"]
+default-groups = ["dev", "stt", "tts"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }]

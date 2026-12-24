@@ -99,13 +99,13 @@ def score(rows: list[dict], predictions: dict[str, dict]) -> dict:
     false_positives: list[dict] = []
     for row in rows:
         expected = row["label"]
-        entry = predictions.get(row["id"], {})
+        entry = predictions.get(row["id"], {"error": "missing prediction"})
         predicted = list(dict.fromkeys(entry.get("labels", [])))
         dropped += int(entry.get("dropped", 0))
         if entry.get("error"):
             errors += 1
         if expected == NONE:
-            if not predicted:
+            if not predicted and not entry.get("error"):
                 hits += 1
             for label in predicted:
                 fp += 1
@@ -168,13 +168,8 @@ def score(rows: list[dict], predictions: dict[str, dict]) -> dict:
 
 
 async def evaluate(rows: list[dict]) -> dict[str, dict]:
-    from app.agents.analysis_graph import (
-        FALLACY_INSTRUCTIONS,
-        FALLACY_TASK,
-        _run_branch,
-        keep_grounded,
-    )
-    from app.schemas import AnalysisRequest, FallacyBranch
+    from app.agents.analysis_graph import detect_fallacies
+    from app.schemas import AnalysisRequest
 
     predictions: dict[str, dict] = {}
     for row in rows:
@@ -183,17 +178,11 @@ async def evaluate(rows: list[dict]) -> dict[str, dict]:
             learner_position=row["learner_position"],
             turns=[{"speaker": "learner", "content": row["snippet"]}],
         )
-        report, problem = await _run_branch(
-            FallacyBranch, request, FALLACY_INSTRUCTIONS, FALLACY_TASK
-        )
-        if report is None:
-            predictions[row["id"]] = {"labels": [], "dropped": 0, "error": problem}
-            continue
-        kept = keep_grounded(report.fallacies, row["snippet"])
+        kept, problem, dropped = await detect_fallacies(request)
         predictions[row["id"]] = {
             "labels": [flag.label for flag in kept],
-            "dropped": len(report.fallacies) - len(kept),
-            "error": None,
+            "dropped": dropped,
+            "error": problem or None,
         }
     return predictions
 
@@ -281,7 +270,7 @@ def main() -> int:
         for flag in results["false_positive_flags"]:
             print(f"  {flag['id']}: {flag['predicted']} (expected {flag['expected']})")
     print(
-        "\nBaseline only: 50 author-labelled snippets do not establish coaching "
+        "\nBaseline only: labelled snippets do not establish coaching "
         "accuracy, and a flag counts as correct when its type matches — the quote "
         "is only checked for being verbatim."
     )

@@ -1846,7 +1846,6 @@ export default function App() {
         if (scoringStarted || !scoredReport.ratings || controller.signal.aborted) return;
         scoringStarted = true;
         analysisClosingRef.current = closing;
-        setAnalysis(scoredReport);
         void (async () => {
           let finalDelivery = delivery;
           if (pendingDelivery) {
@@ -1864,9 +1863,7 @@ export default function App() {
         difficulty,
         model: loadApplicationSettings(user?.id ?? PENDING_SETTINGS_KEY).model,
       }, messages, session?.access_token, (partial) => {
-        // Show the rubric as soon as it lands, but do not score it yet: the
-        // final verdict uses fallacy flags that have not arrived at this point.
-        setAnalysis(partial);
+        if (!controller.signal.aborted) setAnalysis(partial);
       }, controller.signal, closing || undefined, (scored) => {
         scoreScoredReport(scored);
       });
@@ -3305,7 +3302,7 @@ export default function App() {
 
                 {analysis && !analysisComplete && analysisLoading && (
                   <div className="review-intro verdict-computing-status verdict-review-progress" role="status">
-                    <span><LoaderCircle className="spin" size={14} /> {analysis.ratings ? "Rubric scores are ready." : "Your review is still building."} Still checking fallacies and counterpoints. {reviewElapsed}s</span>
+                    <span><LoaderCircle className="spin" size={14} /> {analysis.ratings ? "Rubric scores are ready." : "Your review is still building."} Finishing the remaining sections. {reviewElapsed}s</span>
                   </div>
                 )}
 
@@ -3401,18 +3398,20 @@ export default function App() {
                     </details>
                   )}
 
-                  {analysisComplete && (
+                  {(analysisComplete || analysis.fallacies.length > 0) && (
                     <details className="disclosure">
                       <summary>Logic watch</summary>
                       <section className="analysis-fallacies">
-                        {analysis.fallacies.length === 0
+                        {analysis.gaps.some((gap) => gap.startsWith("fallacies unavailable"))
+                          ? <p>The fallacy check could not be completed.</p>
+                          : analysis.fallacies.length === 0
                           ? <p>No clear examples of the listed fallacies appeared. Keep checking claims against their evidence.</p>
                           : analysis.fallacies.map((item, index) => <article key={`${item.label}-${index}`}><b>{item.label}</b><blockquote>“{item.quote}”</blockquote><p>{item.explanation}</p><small>TRY THIS: {item.revision}</small></article>)}
                       </section>
                     </details>
                   )}
 
-                  {analysisComplete && analysis.counterarguments.length > 0 && (
+                  {analysis.counterarguments.length > 0 && (
                     <details className="disclosure">
                       <summary>Counterpoints</summary>
                       <section className="analysis-counterpoints"><div className="counterpoint-grid">

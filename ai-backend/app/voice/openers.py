@@ -2,8 +2,8 @@
 
 The opponent drafts and verifies a whole reply before anything is sent, so the
 first sentence of an answer is seconds away. A short clip in the persona's voice
-fills that gap: it carries no argument, answers nothing, and is rendered once at
-startup so it costs nothing per turn.
+fills that gap: it carries no argument, answers nothing, and is rendered once per
+selected persona so it costs nothing per turn.
 
 Rules enforced by tests: no question marks (it must not look like a debate
 question), at most six words, and the same line never plays twice in a row.
@@ -31,36 +31,27 @@ class OpenerCache:
         self._engine = engine
         self._clips: dict[str, list[AudioClip]] = {}
         self._next: dict[str, int] = {}
-        self._warmed = False
+        self._warmed: set[str] = set()
         self._lock = asyncio.Lock()
 
-    async def warm(self) -> None:
-        """Render every line once. Called at startup; failures leave the cache empty."""
+    async def warm(self, persona: str | None = None) -> None:
+        """Prepare only the selected speaker. Benchmarks can warm all speakers."""
+        if not self._engine.available or getattr(self._engine, "batch", False):
+            return
         async with self._lock:
-            if self._warmed or not self._engine.available:
-                self._warmed = True
-                return
-            if getattr(self._engine, "batch", False):
-                # A batched engine spends hosted requests on every turn. Warming
-                # every opener would consume a day's free TTS allowance on boot.
-                self._warmed = True
-                return
-            rendered: dict[str, list[AudioClip]] = {}
-            for persona, lines in OPENER_LINES.items():
-                clips = []
+            for speaker, lines in OPENER_LINES.items():
+                if speaker in self._warmed or (persona is not None and persona != speaker):
+                    continue
+                clips = self._clips.setdefault(speaker, [])
                 for line in lines:
-                    clip = await self._engine.synthesise(line, persona)
+                    if any(clip.text == line for clip in clips):
+                        continue
+                    clip = await self._engine.synthesise(line, speaker)
                     if clip is not None:
+                        # The first line can play while the others render.
                         clips.append(clip)
-                if clips:
-                    rendered[persona] = clips
-            self._clips = rendered
-            self._warmed = True
-            total = sum(len(clips) for clips in rendered.values())
-            if total:
-                logger.info("Pre-rendered %d opener clips for voice mode.", total)
-            else:
-                logger.info("No opener clips were rendered; voice turns start with the reply.")
+                self._warmed.add(speaker)
+                logger.info("Prepared %d voice openers for %s.", len(clips), speaker)
 
     async def take(self, persona: str) -> AudioClip | None:
         if getattr(self._engine, "batch", False):
@@ -72,10 +63,10 @@ class OpenerCache:
         # A single-line persona would repeat itself every turn; prefer silence.
         if len(clips) == 1 and self._next.get(persona, 0) > 0:
             return None
-        self._next[persona] = self._next.get(persona, 0) + 1
+        self._next[persona] = index + 1
         return clips[index]
 
     def reset(self) -> None:
         self._clips = {}
         self._next = {}
-        self._warmed = False
+        self._warmed.clear()

@@ -4,27 +4,23 @@ Speak a turn, hear the opponent answer. This document records what is built,
 which models run, what licence each one carries, and the latency actually
 measured on the laptop this was developed on.
 
-Short version: **as measured before draft prefetch, the opener arrived at 0.81 s
-p50 and the opponent's first real sentence at 4.56 s p50.** First-sentence
-prefetch is now implemented, but it has not been re-benchmarked; no post-prefetch
-latency number is claimed. The old 4.56 s figure is still above the ~2 s target
-in the brief. The section [Measured latency](#measured-latency) records the
-baseline and the limits of the change.
+The [playback comparison](#playback-pacing) measures the effect of buffering on
+three warm Kokoro turns. The [historical benchmark](#measured-latency) includes
+microphone input and measures a different part of the pipeline.
 
 ## What it is
 
-A voice turn is **not** a second pipeline. A spoken turn is transcribed, checked
-by a recognition gate, and then handed to the same `classify_turn` guard, the
-same planner, the same draft, and the same `inspect_reply` verifier that a typed
-turn uses. Rate limits, auth and the model slot are the same ones. Only the
-transport (a WebSocket instead of SSE) and the output (speech instead of text)
-differ.
+After transcription and the recognition gate, voice shares the typed debate's
+`classify_turn` guard, drafting model, `inspect_reply` verifier, authentication,
+rate limits and model slot. Voice uses local tactic selection, skips the extra
+planning model request and asks for a short first sentence. Long sentences can
+split at clause boundaries for synthesis.
 
 ```
 mic -> Silero VAD in the page -> 16 kHz mono WAV -> /ws/voice
     -> Parakeet-TDT-0.6B-v3 int8 (sherpa-onnx, CPU) -> recognition gate -> guard -> planner -> draft
-    -> first safe sentence to Pocket TTS while the verifier runs
-    -> Pocket TTS for the remaining sentences (CPU) -> caption + WAV frames -> WebAudio playback
+    -> first safe sentence to Kokoro while the verifier runs
+    -> Kokoro for the remaining sentences (CPU) -> caption + WAV frames -> WebAudio playback
 ```
 
 ## Models and licences
@@ -35,17 +31,20 @@ service, so it is not used for input anywhere in this project.
 
 | Component | What it does | Licence | Source |
 | --- | --- | --- | --- |
+| Kokoro-82M v1.0 (full precision) | local synthesis with blended voices | Apache-2.0 weights | thewh1teagle/kokoro-onnx model-files-v1.0 |
 | Pocket TTS int8 (`sherpa-onnx-pocket-tts-int8-2026-01-26`) | speech synthesis (voice cloning from a reference recording) | CC-BY-4.0 (weights, inherited from kyutai/pocket-tts); Apache-2.0 (sherpa-onnx code) | sherpa-onnx release |
 | Parakeet-TDT-0.6B-v3 int8 (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) | speech recognition, voice turns and presentation uploads | CC-BY-4.0 (NVIDIA weights); Apache-2.0 (sherpa-onnx export) | NVIDIA via sherpa-onnx release |
-| `sherpa-onnx` | shared STT/TTS runtime (ONNX) | Apache-2.0 | PyPI |
+| `sherpa-onnx` | Parakeet and optional Pocket runtime | Apache-2.0 | PyPI |
 | Silero VAD v5 (via `@ricky0123/vad-web`) | turn detection in the page | MIT (model), ISC (JS package) | npm |
 | `onnxruntime-web` | VAD inference in the page | MIT | npm |
 | `soundfile` | reference-voice WAV decoding | BSD-3-Clause | PyPI |
 | qwen3.5:4b | the debate opponent | Apache-2.0 (reported by `ollama show`) | Ollama |
 
-The previous local engines — faster-whisper (`base.en` for voice turns,
-`distil-large-v3.5` for uploads) and Kokoro-82M — were replaced by the single
-Parakeet recognizer and Pocket TTS above. The Parakeet package's own notes
+Kokoro runs through `kokoro-onnx` and CPU ONNX Runtime. Its bundled eSpeak NG
+phonemizer handles words outside a fixed pronunciation dictionary. Check the
+phonemizer and eSpeak NG licences before redistributing the runtime.
+
+The Parakeet package's own notes
 apply and are honoured in `app/speech.py`: decode long recordings in
 silence-delimited chunks of at most 20 s (whole-clip decoding degrades badly
 past a few minutes), and gain-normalise quiet input. Parakeet reports no
@@ -59,7 +58,18 @@ need the same review before being added.
 
 ### Voice choices (P3)
 
-Each persona is cloned from a reference recording at its own speed:
+The default uses the original full-precision `kokoro-v1.0.onnx` model with
+`kokoro-onnx==0.4.9`. Each blend is computed once per speaker and reused across
+openers and replies. The moderator has a dedicated voice.
+
+| Persona | Kokoro voices | Blend | Speed | Language |
+| --- | --- | --- | --- | --- |
+| Strategist | `am_michael`, `am_onyx` | 70/30 | 0.94 | en-us |
+| Skeptic | `af_heart`, `af_nicole` | 65/35 | 1.08 | en-us |
+| Diplomat | `bf_emma`, `bf_isabella` | 70/30 | 0.90 | en-gb |
+| Moderator | `am_puck` | 100 | 1.00 | en-us |
+
+With optional `VOICE_TTS=pocket`, each persona uses a reference recording.
 `POCKET_VOICE_<PERSONA>` (a wav path, or a name under `voices/`) wins, then the
 persona's default `voices/<name>.wav` (Kyutai preset catalogue downloads), then
 the sherpa-onnx package's bundled `test_wavs/` recordings.
@@ -84,7 +94,7 @@ voice and the room says so; the argument transcript is unaffected.
 **Not done: the blind listen gate.** The brief's P3 gate is "you can tell the
 three opponents apart with your eyes closed". An agent cannot listen, so this
 gate is **unverified**. What is verified is that the three personas differ in
-reference speaker, in speed, and in the voice chosen for every synthesis call
+speaker identity, in speed, and in the voice chosen for every synthesis call
 (a test asserts the persona reaches the engine). Whether they are *audibly
 distinct enough* is for a human to judge.
 
@@ -98,15 +108,17 @@ uv sync --group tts
 # 2. Speech model weights (not committed; extracted layout under models/)
 mkdir -p models && cd models
 curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
-curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
+mkdir -p kokoro
+curl -fL -o kokoro/kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+curl -fL -o kokoro/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
 tar xjf sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
-tar xjf sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
 cd ..
 
-# 3. Persona reference voices for Pocket TTS (optional; without them the
-#    bundled test_wavs/ recordings are used). Download from kyutai/tts-voices:
-#    sherpa-onnx-pocket-tts-int8-2026-01-26/voices/<name>.wav
-#    (michael, eve, mary, paul), or point POCKET_VOICE_<PERSONA> at your own.
+# 3. Optional Pocket fallback only. Skip these three commands for Kokoro.
+# curl -fL -o models/pocket.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
+# tar xjf models/pocket.tar.bz2 -C models
+# Existing recordings are preserved. Restart a running backend to reload voices.
+# uv run --group tts python scripts/install_pocket_voices.py
 
 # 4. Ollama with the debate model
 ollama serve
@@ -143,8 +155,12 @@ API lives on another origin.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VOICE_TTS` | `auto` | `auto` = Pocket TTS when weights exist, else Groq Orpheus; `groq` = hosted Orpheus; `pocket` = local Pocket TTS only; `off` = browser `speechSynthesis` |
-| `POCKET_TTS_DIR` | `models/sherpa-onnx-pocket-tts-int8-2026-01-26` | Pocket TTS int8 package directory |
+| `VOICE_TTS` | `auto` | `auto` tries Kokoro, Pocket, then configured Groq Orpheus. `kokoro` selects only Kokoro; `groq` = hosted Orpheus; `pocket` = local Pocket TTS only; `off` = browser `speechSynthesis` |
+| `KOKORO_TTS_DIR` | `models/kokoro` | Directory containing the model and voices |
+| `KOKORO_MODEL` | `models/kokoro/kokoro-v1.0.onnx` | Full-precision model path |
+| `KOKORO_VOICES` | `models/kokoro/voices-v1.0.bin` | Named v1.0 voice bank |
+| `KOKORO_NUM_THREADS` | `2` | CPU inference threads |
+| `POCKET_TTS_DIR` | `models/sherpa-onnx-pocket-tts-int8-2026-01-26` | Optional Pocket TTS int8 package directory |
 | `POCKET_NUM_THREADS`, `POCKET_NUM_STEPS` | `2`, `5` | sherpa-onnx inference threads / Pocket diffusion steps |
 | `POCKET_VOICE_<PERSONA>` | catalogue defaults | per-persona reference voice: wav path or `voices/<name>.wav` name |
 | `TTS_API_BASE`, `TTS_API_KEY` | Groq / `OPENAI_API_KEY` | hosted speech endpoint; falls back to the chat key |
@@ -160,6 +176,12 @@ API lives on another origin.
 | `WEB_ORIGIN` | `http://127.0.0.1:5173,http://localhost:5173` | comma-separated origins allowed to open the socket |
 
 ## Measured latency
+
+A December 2026 local check with four CPU threads synthesized the same two-sentence prompt with each
+restored voice at 24 kHz. Parakeet recovered all words from each clip. The
+first render included model loading and took 8.16 s. Subsequent renders took
+4.10 to 4.95 s for 3.29 to 3.71 s of audio. These are individual CPU renders.
+They do not measure perceived sound quality or end-to-end latency.
 
 > **Historical baseline (Whisper + Kokoro engines).** The measurements below
 > predate the Parakeet/Pocket replacement and describe the old engines. A
@@ -313,10 +335,9 @@ already sent.
 
 The opponent's exchange line grows one sentence at a time. It is driven by
 playback, not synthesis: each sentence is appended when its audio actually
-starts (or when the browser's own voice starts it, when Pocket TTS is unavailable),
+starts (or when the browser's own voice starts it, when server speech is unavailable),
 so the text keeps pace with what is being heard. The first prefetched sentence
-can create the line before the `reply` event arrives; `reply` preserves that
-line instead of clearing words the learner has already heard. The final
+can arrive before the `reply` event. Its caption waits for playback. The final
 `transcript` event carries the canonical reply — or, after an interrupt, only
 the sentences that played — but it is emitted when the last clip has been
 *sent*, not when it has been heard. The room therefore holds that transcript
@@ -333,16 +354,59 @@ the model produced.
 
 A binary frame is bound to the caption that immediately preceded it on the
 socket, so a clip is never relabelled by a sentence that arrived while it was
-still decoding. The page keeps a small decoded ready queue: a reply starts once
-two sentences are decoded **or** 180 ms have passed, whichever comes first, and
-every later clip is scheduled against the predicted end of the one before it.
-Openers never wait, and neither do moderator lines. The reply therefore plays
-as one stream instead of restarting per sentence; the cost is at most 180 ms
-before the first sentence when the second one is not ready yet.
+still decoding. Kokoro reports how long it spent rendering each clip. After
+verification the server estimates how much buffered speech is needed to cover
+each upcoming sentence, crediting the playback time of earlier sentences.
+The estimate includes 25% headroom, 100 ms per clip and a 250 ms reserve.
+The browser recalculates the shortfall as audio arrives. The server deducts
+elapsed turn time from a 4.5-second budget for starting playback. When that
+budget expires, the browser plays the first decoded clip as soon as possible.
+Kokoro skips filler clips. Engines without measurements use a two-clip buffer
+subject to the same deadline when supplied.
+Web Audio schedules each clip at the previous clip's end. The hands-free
+microphone stays paused through playback unless the user enables headphones.
+
+Moderator announcements and known single-clip replies play immediately. For a
+prefetched clip whose final count is unknown, the opponent transcript releases
+the queue after decoding. Interrupting clears buffered and scheduled audio.
 
 The server overlaps as well: while a sentence's audio is being sent, the next
 final sentence renders in the background. Synthesis stays ordered, runs only on
 the verified reply, and an interrupt cancels the pending render.
+
+#### Warm startup check with local verdict-qwen35
+
+The production voice connection handled an opening and three recorded
+push-to-talk turns using local Parakeet, llama.cpp and the full-precision
+Kokoro skeptic blend. Chromium replayed the captured audio at its original
+arrival times. The opening started at 2.927 seconds and replies at 2.945,
+2.888 and 2.753 seconds from replay start. Web Audio scheduled no gaps between
+clips. This checks scheduling, excluding live microphone and speaker latency.
+Hands-free transcript confirmation can add 1.5 seconds. Cold starts, model
+repairs and heavy load can still delay the first clip or cause playback gaps.
+
+#### Historical December 24, 2026 playback comparison
+
+Three warm turns used the production debate pipeline with local Ollama
+`qwen3.5:4b` and the existing full-precision Kokoro skeptic blend. Chromium
+replayed the captured WAVs and events at their recorded offsets twice per
+turn, with and without the timing hints. Times below are seconds from replay
+start to scheduled playback. First audio includes the short opener.
+
+| Topic | First audio before | First audio after | Argument before | Argument after |
+| --- | ---: | ---: | ---: | ---: |
+| Bus lanes | 5.49 | 2.23 | 7.09 | 3.83 |
+| Student fares | 5.14 | 2.34 | 6.76 | 3.96 |
+| School week | 6.74 | 2.44 | 7.93 | 3.63 |
+| Median | 5.49 | 2.34 | 7.09 | 3.83 |
+
+All six replays scheduled consecutive clips without gaps. This small comparison
+excludes microphone capture, recognition, sign-in, hardware output latency
+and cold model loading. Load matters. In a separate opening-turn run while
+browser tests were active, the backend took 20.82 s to deliver the first
+argument clip even with Kokoro preloaded. A repeat after the browser tests
+took 8.72 s for the first clip and 16.86 s for the second. The player would
+wait for both in this case because synthesis was slower than playback.
 
 ### Round end and the closing take
 
@@ -405,7 +469,7 @@ and the counter is enforced server-side, not by the prompt alone.
 
 ### Moderator and bell (P3)
 
-The moderator is a fourth Pocket TTS persona voice. It announces "Round one. Opening
+The moderator is a fourth persona voice. It announces "Round one. Opening
 statements." when the client asks (an explicit event, so it can never race the
 first turn). The time bell is generated with WebAudio oscillators, so there is no
 audio asset and no licence to track.
@@ -454,7 +518,7 @@ The room reports the socket's close code, so the failure is never a mystery:
 | "The voice service failed while opening the room" (1011) | inspect the API log for the startup or turn error, then reconnect |
 | "Too many voice turns in a row" (4429) | the per-subject rate limit; wait for the retry window |
 | "The voice room could not start on this device" | the room component threw while mounting; the arena stays usable. The browser console has the error |
-| Room opens, `Speech: none` | `VOICE_TTS=off` or Pocket TTS weights are absent; the browser reads replies instead |
+| Room opens, `Speech: none` | `VOICE_TTS=off` or no speech engine is available; the browser reads replies instead |
 | "Hands-free listening needs the local VAD model" | `web/public/vad/` is missing; re-run `npm run dev` (it copies the assets) |
 
 A blank page is a bug, not a setting: the arena wraps the voice room in an
@@ -472,17 +536,16 @@ intact.
 - **Sentence granularity for synthesis.** A very long sentence is split at a
   comma, so captions can lag the audio by a clause. The caption is now bound to
   its own frame, so the label is right; the lag is in when the sentence starts.
-- **The prebuffer is a fixed 180 ms / two-clip window.** It removes the seams
-  between sentences, not a slow first render. Openers and moderator lines never
-  wait for it, and an interrupt clears the queue along with the sources.
-- **The opener is one clip per turn.** If synthesis of the first sentence takes
-  longer than the opener, there is a silent gap after it. Nothing loops the
-  opener on purpose.
+- **Playback can start later.** Buffering moves some waiting time to the start
+  of the answer. An unexpected slowdown after playback starts can still exhaust
+  the queue. Server first-audio diagnostics measure frame delivery, so they
+  understate the time until the learner hears the first word.
 - **Voice needs a signed-in session** in the browser app. The backend also requires a valid Supabase token on every route.
 - **Safari/Firefox are untested.** Chromium is the target; the AudioContext and
   ScriptProcessor paths are standard but not exercised elsewhere.
 - **Round format (P4) is not implemented.** The clock pauses while the opponent
   works, but Opening → cross-examination → rebuttal → closing phases, and their
   moderator announcements, are not built.
-- The moderator and persona voices are synthesised on demand; only the openers
-  are pre-rendered at startup (10 clips, by the module-level cache).
+- Background warmup preloads Kokoro and local Parakeet. Set
+  `MODEL_WARMUP=off` to load models on demand. On supported Windows hybrid
+  CPUs, Kokoro workers prefer available performance cores.

@@ -78,7 +78,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # Downloaded speech models (Parakeet STT + Pocket TTS), fetched once on
+      # Downloaded speech models (Parakeet STT + Kokoro-82M v1.0), fetched once on
       # the host per docs/VOICE.md and mounted read-only.
       - ./ai-backend/models:/app/models:ro
       # Keeps any downloaded Hugging Face models across image rebuilds.

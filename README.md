@@ -107,7 +107,7 @@ To switch profiles, finish the current round, run `.\scripts\stop.ps1`, then `.\
 
 The Windows launcher uses `ai-backend/tools/llama.cpp/llama-server.exe` (CUDA build) and `ai-backend/models/qwen3.5-4b-q4_k_m.gguf` with `LLM_PROVIDER=openai`, `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` and `OPENAI_MODEL=verdict-qwen35` in `ai-backend/.env`. Start the stack before using `-LocalModel`. This test uses an in-process test identity and requires both speech models. The running API still requires sign-in. On a 6 GB GPU, check `ollama ps` if inference slows down. If a second copy is idle, `ollama stop qwen3.5:4b` frees its GPU memory.
 
-`uv` fetches the pinned Python 3.12 for the backend, so a system Python 3.15 is not a problem; the `tts` dependency group (Pocket TTS voice) is included by `uv sync --group tts` if you install dependencies yourself. Speech model weights (Parakeet STT, Pocket TTS) are downloaded once into `ai-backend/models/` per [`docs/VOICE.md`](docs/VOICE.md); they are never committed.
+`uv` fetches the pinned Python 3.12 for the backend, so a system Python 3.15 is not a problem; the `tts` dependency group (Kokoro-82M v1.0 voice) is included by `uv sync --group tts` if you install dependencies yourself. Speech model weights (Parakeet STT, Kokoro-82M v1.0) are downloaded once into `ai-backend/models/` per [`docs/VOICE.md`](docs/VOICE.md); they are never committed.
 
 To run the whole stack in containers, configure Supabase in a root `.env` copied from `.env.docker.example`, then:
 
@@ -124,7 +124,7 @@ To use a hosted model instead of Ollama, set `OPENAI_API_KEY`, `OPENAI_BASE_URL`
 | Milestone | State |
 | --- | --- |
 | 1. Setup and sessions | Complete. Learner accounts, saved and resumable rounds, and a topic bank. |
-| 2. Argument and fallacy analysis | Complete. Five ratings, eight fallacy types, and five counterpoints. Fallacy recall is weak: 35 to 45% on a 50 snippet check. |
+| 2. Argument and fallacy analysis | Complete. Five ratings, eight fallacy types, and five counterpoints. [December benchmark](ai-backend/evals/fallacy_results_qwen3.5-4b.md) on 50 snippets with `qwen3.5:4b` measured 89.5% precision and 85.0% recall. |
 | 3. Debate simulation and coaching | Complete. Streaming opponent, follow-ups, memory, practice plan, and analysis dashboard. |
 | 4. Delivery, testing, deployment | Partial. Delivery analytics, tests, and Docker exist. Nothing is deployed publicly, and there is no monitoring or native PDF and Excel export. |
 
@@ -135,7 +135,7 @@ To use a hosted model instead of Ollama, set `OPENAI_API_KEY`, `OPENAI_BASE_URL`
 | Web | React 19, TypeScript, Vite | Interface, session state, and saved work |
 | API | Python, FastAPI, Pydantic, LangGraph | Every model call, check, and score |
 | Model | Ollama, or any OpenAI-compatible API | Replies, reviews, plans, and drills |
-| Speech | Parakeet-TDT-0.6B-v3, Pocket TTS (sherpa-onnx) | Local transcription and speech |
+| Speech | Parakeet-TDT-0.6B-v3, Kokoro-82M v1.0 (ONNX Runtime) | Local transcription and speech |
 | Data | Supabase | Sign-in, Postgres with row level security, private audio |
 
 The browser never calls a model. It sends the learner's words to the API, and the API builds each prompt, validates the reply, and returns text.

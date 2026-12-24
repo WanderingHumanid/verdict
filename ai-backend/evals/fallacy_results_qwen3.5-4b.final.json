@@ -1,0 +1,123 @@
+{
+  "snippets": 50,
+  "hits": 43,
+  "detection_accuracy": 0.86,
+  "true_positives": 34,
+  "false_positives": 4,
+  "false_negatives": 6,
+  "precision": 0.895,
+  "recall": 0.85,
+  "f1": 0.872,
+  "precision_ci95": [
+    0.759,
+    0.958
+  ],
+  "recall_ci95": [
+    0.709,
+    0.929
+  ],
+  "quotes_dropped_as_not_verbatim": 0,
+  "rows_with_model_error": 0,
+  "per_type": {
+    "Ad Hominem": {
+      "rows": 5,
+      "found": 5,
+      "false_positives": 2
+    },
+    "Appeal to Authority": {
+      "rows": 5,
+      "found": 5,
+      "false_positives": 1
+    },
+    "Circular Reasoning": {
+      "rows": 5,
+      "found": 3,
+      "false_positives": 0
+    },
+    "False Dilemma": {
+      "rows": 5,
+      "found": 4,
+      "false_positives": 0
+    },
+    "Hasty Generalization": {
+      "rows": 5,
+      "found": 5,
+      "false_positives": 0
+    },
+    "Red Herring": {
+      "rows": 5,
+      "found": 3,
+      "false_positives": 0
+    },
+    "Slippery Slope": {
+      "rows": 5,
+      "found": 5,
+      "false_positives": 1
+    },
+    "Straw Man": {
+      "rows": 5,
+      "found": 4,
+      "false_positives": 0
+    }
+  },
+  "misses": [
+    {
+      "id": "sm-05",
+      "expected": "Straw Man",
+      "predicted": []
+    },
+    {
+      "id": "fd-04",
+      "expected": "False Dilemma",
+      "predicted": [
+        "Slippery Slope"
+      ]
+    },
+    {
+      "id": "cr-04",
+      "expected": "Circular Reasoning",
+      "predicted": []
+    },
+    {
+      "id": "cr-05",
+      "expected": "Circular Reasoning",
+      "predicted": []
+    },
+    {
+      "id": "rh-01",
+      "expected": "Red Herring",
+      "predicted": [
+        "Ad Hominem"
+      ]
+    },
+    {
+      "id": "rh-05",
+      "expected": "Red Herring",
+      "predicted": [
+        "Ad Hominem"
+      ]
+    }
+  ],
+  "false_positive_flags": [
+    {
+      "id": "fd-04",
+      "predicted": "Slippery Slope",
+      "expected": "False Dilemma"
+    },
+    {
+      "id": "rh-01",
+      "predicted": "Ad Hominem",
+      "expected": "Red Herring"
+    },
+    {
+      "id": "rh-05",
+      "predicted": "Ad Hominem",
+      "expected": "Red Herring"
+    },
+    {
+      "id": "nm-06",
+      "predicted": "Appeal to Authority",
+      "expected": "none"
+    }
+  ]
+}

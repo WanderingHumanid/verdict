@@ -259,7 +259,7 @@ export async function streamAnalysis(
   options: DebateOptions,
   turns: DebateMessage[],
   accessToken?: string,
-  onRubric?: (report: AnalysisReport) => void,
+  onPartial?: (report: AnalysisReport) => void,
   signal?: AbortSignal,
   closingStatement?: string,
   onReview?: (report: AnalysisReport) => void,
@@ -283,6 +283,7 @@ export async function streamAnalysis(
   const decoder = new TextDecoder();
   let buffer = "";
   let finalReport: AnalysisReport | null = null;
+  let partial: AnalysisReport | null = null;
 
   const consume = (frame: string) => {
     let event = "message";
@@ -296,13 +297,30 @@ export async function streamAnalysis(
     const body = data.join("\n");
     if (body === "[DONE]") return;
     const payload = JSON.parse(body) as AnalysisReport | { detail?: string };
-    if (event === "rubric") {
-      onRubric?.(payload as AnalysisReport);
+    if (event === "rubric" || event === "fallacies" || event === "counterpoints") {
+      // Branches finish in any order. Empty arrays in a branch envelope are
+      // placeholders for other sections, so merge only the fields it owns.
+      const part = payload as AnalysisReport;
+      if (event === "rubric" && part.ratings) {
+        partial = { ...part, fallacies: partial?.fallacies ?? [], counterarguments: partial?.counterarguments ?? [] };
+      } else if (event === "fallacies" && part.fallacies.length) {
+        partial = { ...(partial ?? part), fallacies: part.fallacies };
+      } else if (event === "counterpoints" && part.counterarguments.length) {
+        partial = { ...(partial ?? part), counterarguments: part.counterarguments };
+      } else {
+        return;
+      }
+      onPartial?.(partial);
     } else if (event === "review") {
       // The first review is score-ready (ratings + fallacies); the complete
       // review follows once counterpoints land. Fire once so callers can
       // score immediately without waiting for the slower branch.
-      if (!finalReport) onReview?.(payload as AnalysisReport);
+      if (!finalReport) {
+        const scored = payload as AnalysisReport;
+        partial = { ...scored, counterarguments: partial?.counterarguments ?? scored.counterarguments };
+        onPartial?.(partial);
+        onReview?.(scored);
+      }
       finalReport = payload as AnalysisReport;
     } else if (event === "error") {
       throw new Error(

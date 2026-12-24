@@ -1,12 +1,9 @@
-"""Speech synthesis: Pocket TTS on the laptop, Groq Orpheus in a deployment.
+"""Speech synthesis: Kokoro on the laptop, optional Pocket and hosted voices.
 
 Why in process: the laptop GPU is 6 GB and shared with the 4B debate model. A
 second GPU resident would push the LLM into system memory, so speech runs on the
-CPU (measured cost is in docs/VOICE.md). Why Pocket TTS (through sherpa-onnx):
-a ~100M-parameter CPU model that renders a sentence in well under a second,
-clones each persona's voice from a short reference recording, and needs no
-espeak-ng phonemiser. The sherpa-onnx int8 export also keeps torch out of the
-image — the same runtime serves STT.
+CPU. Kokoro uses a fixed speaker embedding for each persona across turns.
+Kokoro uses ONNX Runtime and an English phonemizer. Pocket shares STT's sherpa runtime.
 
 A free deployment may still prefer the hosted path. ``VOICE_TTS=groq`` uses the
 same Groq key as the debate model and Groq's hosted Orpheus voices. A hosted
@@ -23,6 +20,8 @@ import io
 import logging
 import os
 import re
+import threading
+import time
 import wave
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -32,10 +31,28 @@ from typing import Protocol
 import httpx
 
 from .. import cloud
+from .cpu import performance_cores, speech_worker
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL_DIR = "models/sherpa-onnx-pocket-tts-int8-2026-01-26"
+KOKORO_DIR = Path(__file__).resolve().parents[2] / "models/kokoro"
+
+
+@dataclass(frozen=True)
+class KokoroProfile:
+    blend: tuple[tuple[str, float], ...]
+    speed: float
+    lang: str = "en-us"
+
+
+# Original v1.0 voice mixes. Blend the speaker embeddings before inference.
+KOKORO_VOICES = {
+    "strategist": KokoroProfile((("am_michael", 0.7), ("am_onyx", 0.3)), 0.94),
+    "skeptic": KokoroProfile((("af_heart", 0.65), ("af_nicole", 0.35)), 1.08),
+    "diplomat": KokoroProfile((("bf_emma", 0.7), ("bf_isabella", 0.3)), 0.90, "en-gb"),
+    "moderator": KokoroProfile((("am_puck", 1.0),), 1.0),
+}
 # The sherpa-onnx Pocket TTS int8 package layout (see docs/VOICE.md for the
 # download). Reference voices live beside the model: ``voices/<name>.wav``
 # downloads from kyutai/tts-voices, or the package's own ``test_wavs/``.
@@ -62,20 +79,21 @@ class VoiceProfile:
     voice: str
     speed: float
     description: str
+    seed: int
 
 
 # Speeds differ so the three opponents are separable even when the words are
 # not visible. Default reference voices are Kyutai's preset catalogue names
 # (michael/eve/mary/paul in kyutai/tts-voices).
 VOICES: dict[str, VoiceProfile] = {
-    "strategist": VoiceProfile("michael", 0.94, "lower, even, deliberate"),
-    "skeptic": VoiceProfile("eve", 1.08, "brighter and quicker"),
-    "diplomat": VoiceProfile("mary", 0.9, "unhurried and warm"),
-    "moderator": VoiceProfile("paul", 1.0, "neutral announcer"),
+    "strategist": VoiceProfile("michael", 0.94, "lower, even, deliberate", 360),
+    "skeptic": VoiceProfile("eve", 1.08, "brighter and quicker", 361),
+    "diplomat": VoiceProfile("mary", 0.9, "unhurried and warm", 333),
+    "moderator": VoiceProfile("paul", 1.0, "neutral announcer", 259),
 }
 # Last-resort reference recordings shipped inside the sherpa-onnx package.
 _FALLBACK_REFERENCE = {
-    "strategist": "test_wavs/bria.wav",
+    "strategist": "test_wavs/sample_fr_hibiki_crepes.wav",
     "skeptic": "test_wavs/loona.wav",
     "diplomat": "test_wavs/bria.wav",
     "moderator": "test_wavs/loona.wav",
@@ -119,6 +137,7 @@ class AudioClip:
     text: str
     sample_rate: int
     duration_ms: int
+    render_ms: int = 0
 
 
 class SpeechEngine(Protocol):
@@ -302,6 +321,90 @@ def _read_reference_wav(path: Path) -> tuple[list[float], int]:
     return values, rate
 
 
+class KokoroEngine:
+    """One lazy CPU session shared by openers, dialogue and announcements."""
+
+    label = "kokoro-82m-cpu"
+
+    def __init__(self) -> None:
+        self.directory = Path(os.getenv("KOKORO_TTS_DIR", "").strip() or KOKORO_DIR)
+        self.model = Path(
+            os.getenv("KOKORO_MODEL", "").strip() or self.directory / "kokoro-v1.0.onnx"
+        )
+        self.voices = Path(
+            os.getenv("KOKORO_VOICES", "").strip() or self.directory / "voices-v1.0.bin"
+        )
+        self.available = self.model.is_file() and self.voices.is_file()
+        self.voice_descriptions = {
+            key: " + ".join(name for name, _ in profile.blend) + " — " + VOICES[key].description
+            for key, profile in KOKORO_VOICES.items()
+        }
+        self._tts = None
+        self._blends = {}
+        self._lock = threading.Lock()
+
+    def _load_sync(self):
+        import onnxruntime as ort
+        from kokoro_onnx import Kokoro
+
+        # Use eSpeak phonemization via kokoro-onnx. The sherpa 2.x lexicon
+        # path silently drops unknown words, including common English plurals.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, _int_env("KOKORO_NUM_THREADS", 2))
+        options.inter_op_num_threads = 1
+        cores = performance_cores()
+        if 1 < options.intra_op_num_threads <= len(cores):
+            # ONNX Runtime takes one-based IDs for each additional worker.
+            pool = ",".join(str(cpu + 1) for cpu in cores)
+            options.add_session_config_entry(
+                "session.intra_op_thread_affinities",
+                ";".join([pool] * (options.intra_op_num_threads - 1)),
+            )
+        session = ort.InferenceSession(
+            str(self.model), sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        return Kokoro.from_session(session, str(self.voices))
+
+    def warm(self) -> None:
+        """Load the shared session off the request path without generating a clip."""
+        with self._lock, speech_worker():
+            if self.available and self._tts is None:
+                self._tts = self._load_sync()
+
+    def _render_sync(self, spoken: str, persona: str) -> AudioClip | None:
+        profile = KOKORO_VOICES.get(persona, KOKORO_VOICES["skeptic"])
+        # Keep ownership on the worker if the learner interrupts playback.
+        with self._lock, speech_worker():
+            if self._tts is None:
+                self._tts = self._load_sync()
+            if profile not in self._blends:
+                self._blends[profile] = sum(
+                    self._tts.voices[name] * weight for name, weight in profile.blend
+                ).astype("float32")
+            # Only time inference. Cold loading and waiting for the shared
+            # session do not predict how fast the next sentence will render.
+            started = time.perf_counter()
+            samples, rate = self._tts.create(
+                spoken, voice=self._blends[profile], speed=profile.speed, lang=profile.lang
+            )
+            render_ms = round((time.perf_counter() - started) * 1000)
+        if not rate or not len(samples):
+            return None
+        return AudioClip(
+            wav_bytes(samples, rate), spoken, rate, round(len(samples) * 1000 / rate), render_ms
+        )
+
+    async def synthesise(self, text: str, persona: str) -> AudioClip | None:
+        spoken = " ".join(strip_markup(text).split())
+        if not self.available or not spoken:
+            return None
+        try:
+            return await asyncio.to_thread(self._render_sync, spoken, persona)
+        except Exception as error:  # noqa: BLE001 - preserve browser fallback
+            logger.warning("Kokoro synthesis failed (%s)", error)
+            return None
+
+
 class PocketEngine:
     """Lazy, single-flight Pocket TTS wrapper (sherpa-onnx). One model per process.
 
@@ -325,7 +428,8 @@ class PocketEngine:
         self._enabled = enabled
         self._tts = None
         self._lock = asyncio.Lock()
-        self._references: dict[str, tuple[list[float], int] | None] = {}
+        self._configs = {}
+        self._render_lock = threading.Lock()
         self._num_steps = _int_env("POCKET_NUM_STEPS", 5)
         self.label = "pocket-tts-cpu"
         self.available = enabled and self._files_present()
@@ -385,6 +489,9 @@ class PocketEngine:
         fallback = _FALLBACK_REFERENCE.get(persona)
         if fallback:
             candidates.append(directory / fallback)
+        if persona == "strategist":
+            # Older installations may only have the two English samples.
+            candidates.append(directory / "test_wavs/bria.wav")
         for candidate in candidates:
             if candidate.is_file():
                 return candidate
@@ -392,8 +499,6 @@ class PocketEngine:
 
     def _reference_audio(self, persona: str) -> tuple[list[float], int] | None:
         """The persona's cloned-voice reference samples, decoded once and cached."""
-        if persona in self._references:
-            return self._references[persona]
         path = self._reference_path(persona)
         reference = None
         if path is not None:
@@ -401,8 +506,34 @@ class PocketEngine:
                 reference = _read_reference_wav(path)
             except Exception as error:  # noqa: BLE001 - a bad voice file must not break a turn
                 logger.warning("Pocket TTS reference voice %s unreadable (%s).", path, error)
-        self._references[persona] = reference
         return reference
+
+    def _render_sync(self, tts, spoken: str, persona: str) -> AudioClip | None:
+        # One native model is shared by opener warmup and active turns. Keep
+        # the lock on the worker even if a barge-in cancels the awaiting task.
+        with self._render_lock:
+            if persona not in self._configs:
+                reference = self._reference_audio(persona)
+                if reference is None:
+                    logger.warning("Pocket TTS has no reference voice for %s.", persona)
+                    return None
+                import sherpa_onnx
+
+                profile = VOICES.get(persona, VOICES["skeptic"])
+                config = sherpa_onnx.GenerationConfig()
+                config.reference_audio, config.reference_sample_rate = reference
+                config.speed = profile.speed
+                config.num_steps = self._num_steps
+                # The same noise sequence restarts on each generate call.
+                config.extra = {"seed": str(profile.seed), "temperature": "0.4"}
+                self._configs[persona] = config
+            audio = tts.generate(spoken, self._configs[persona])
+        samples = audio.samples
+        rate = int(audio.sample_rate)
+        if not len(samples) or not rate:
+            return None
+        data = wav_bytes(samples, rate)
+        return AudioClip(data, spoken, rate, round(len(samples) / rate * 1000))
 
     async def synthesise(self, text: str, persona: str) -> AudioClip | None:
         """Render one sentence. Returns None when speech is unavailable."""
@@ -412,33 +543,8 @@ class PocketEngine:
         if not spoken:
             return None
         try:
-            reference = await asyncio.to_thread(self._reference_audio, persona)
-            if reference is None:
-                logger.warning(
-                    "Pocket TTS has no reference voice for persona %s; continuing without audio.",
-                    persona,
-                )
-                return None
-            samples_ref, rate_ref = reference
             tts = await self._ensure()
-            profile = VOICES.get(persona, VOICES["skeptic"])
-            audio = await asyncio.to_thread(
-                lambda: tts.generate(
-                    spoken,
-                    "",
-                    samples_ref,
-                    rate_ref,
-                    speed=profile.speed,
-                    num_steps=self._num_steps,
-                )
-            )
-            samples = list(audio.samples)
-            rate = int(audio.sample_rate)
-            if not samples or not rate:
-                return None
-            data = wav_bytes(samples, rate)
-            duration_ms = int(round(len(samples) / rate * 1000))
-            return AudioClip(data=data, text=spoken, sample_rate=rate, duration_ms=duration_ms)
+            return await asyncio.to_thread(self._render_sync, tts, spoken, persona)
         except Exception as error:  # noqa: BLE001 - speech must never break a turn
             # One bad sentence must not switch off speech for the whole process:
             # a later clip may still render, and the browser fallback remains.
@@ -740,6 +846,13 @@ def build_engine() -> SpeechEngine:
             mode,
         )
         return SilentEngine()
+    if mode in ("auto", "local", "sherpa", "kokoro"):
+        kokoro = KokoroEngine()
+        if kokoro.available:
+            return kokoro
+        if mode == "kokoro":
+            logger.warning("Missing Kokoro files in %s. Using browser speech.", kokoro.directory)
+            return SilentEngine()
     pocket = PocketEngine()
     if pocket.available:
         return pocket
@@ -751,7 +864,7 @@ def build_engine() -> SpeechEngine:
         )
         if hosted.available and configured:
             logger.info(
-                "Pocket TTS weights are absent; using hosted Groq Orpheus (%s).",
+                "Local TTS weights are absent; using hosted Groq Orpheus (%s).",
                 hosted.model,
             )
             return hosted

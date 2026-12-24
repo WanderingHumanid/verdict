@@ -1,0 +1,82 @@
+{
+  "snippets": 16,
+  "hits": 13,
+  "detection_accuracy": 0.812,
+  "true_positives": 7,
+  "false_positives": 2,
+  "false_negatives": 1,
+  "precision": 0.778,
+  "recall": 0.875,
+  "f1": 0.824,
+  "precision_ci95": [
+    0.453,
+    0.937
+  ],
+  "recall_ci95": [
+    0.529,
+    0.978
+  ],
+  "quotes_dropped_as_not_verbatim": 0,
+  "rows_with_model_error": 0,
+  "per_type": {
+    "Ad Hominem": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 0
+    },
+    "Appeal to Authority": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 0
+    },
+    "Circular Reasoning": {
+      "rows": 1,
+      "found": 0,
+      "false_positives": 0
+    },
+    "False Dilemma": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 1
+    },
+    "Hasty Generalization": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 1
+    },
+    "Red Herring": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 0
+    },
+    "Slippery Slope": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 0
+    },
+    "Straw Man": {
+      "rows": 1,
+      "found": 1,
+      "false_positives": 0
+    }
+  },
+  "misses": [
+    {
+      "id": "pair-6-flag",
+      "expected": "Circular Reasoning",
+      "predicted": []
+    }
+  ],
+  "false_positive_flags": [
+    {
+      "id": "pair-3-clean",
+      "predicted": "False Dilemma",
+      "expected": "none"
+    },
+    {
+      "id": "pair-7-clean",
+      "predicted": "Hasty Generalization",
+      "expected": "none"
+    }
+  ]
+}

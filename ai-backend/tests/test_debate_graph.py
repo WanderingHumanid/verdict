@@ -28,6 +28,16 @@ def _state(**overrides) -> dict:
     return state
 
 
+def test_live_voice_does_not_wait_for_a_second_model_call_to_plan(monkeypatch):
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("voice planning must not request a generated brief")
+
+    monkeypatch.setattr(debate, "plan_brief", unexpected)
+    assert asyncio.run(debate.planner_node(_state(voice=True))) == {
+        "brief": None, "tactic": None
+    }
+
+
 def test_injection_never_reaches_the_model(monkeypatch):
     def explode(*_args, **_kwargs):
         raise AssertionError("the guard should have stopped this turn")
@@ -306,6 +316,20 @@ def test_a_blank_argument_is_treated_as_the_opening_turn(monkeypatch):
 def test_graph_declares_every_agent_role():
     nodes = set(debate.debate_graph.get_graph().nodes)
     assert {"guard", "memory", "planner", "draft", "verifier", "reviser", "fallback"} <= nodes
+
+
+def test_voice_prefetch_waits_for_a_complete_sentence_after_a_short_opener():
+    assert debate._first_stable_sentence("Fine. You say") is None
+    assert debate._first_stable_sentence("Fine. You say phones distract. But") == (
+        "Fine. You say phones distract."
+    )
+
+
+def test_verified_text_is_released_in_one_event():
+    async def collect():
+        return [event async for event in debate._stream_final_reply(GOOD_DRAFT)]
+
+    assert asyncio.run(collect()) == [("final_delta", GOOD_DRAFT)]
 
 
 def test_voice_prefetch_releases_the_first_sentence_before_verification(monkeypatch):

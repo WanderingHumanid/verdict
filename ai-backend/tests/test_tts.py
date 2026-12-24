@@ -13,16 +13,13 @@ from app.voice import tts
 
 
 class _Pocket:
-    def __init__(self) -> None:
-        self.calls = 0
+    def __init__(self, *, fail_first=False) -> None:
+        self.fail_first = fail_first
         self.seen: list[dict] = []
 
-    def generate(self, text, _prompt_text, samples, rate, *, speed, num_steps):
-        self.calls += 1
-        self.seen.append(
-            {"text": text, "rate": rate, "speed": speed, "num_steps": num_steps, "n": len(samples)}
-        )
-        if self.calls == 1:
+    def generate(self, text, config):
+        self.seen.append(vars(config))
+        if self.fail_first and len(self.seen) == 1:
             raise RuntimeError("one bad sentence")
         return SimpleNamespace(samples=[0.0] * 2400, sample_rate=24000)
 
@@ -66,9 +63,12 @@ def _hosted(monkeypatch, **overrides) -> tts.GroqEngine:
     return tts.GroqEngine()
 
 
-def test_a_failed_clip_does_not_disable_later_synthesis(tmp_path):
+def test_a_failed_clip_does_not_disable_later_synthesis(tmp_path, monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "sherpa_onnx", SimpleNamespace(GenerationConfig=SimpleNamespace)
+    )
     engine = _engine(tmp_path)
-    fake = _Pocket()
+    fake = _Pocket(fail_first=True)
 
     async def use_fake():
         return fake
@@ -85,6 +85,30 @@ def test_a_failed_clip_does_not_disable_later_synthesis(tmp_path):
     assert second.sample_rate == 24000
     assert engine.available is True
     assert fake.seen[1]["speed"] == tts.VOICES["skeptic"].speed
+
+
+def test_pocket_keeps_each_speaker_across_sentences_and_turns(tmp_path, monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "sherpa_onnx", SimpleNamespace(GenerationConfig=SimpleNamespace)
+    )
+    engine = _engine(tmp_path)
+    fake = _Pocket()
+    engine._tts = fake
+    personas = ("strategist", "skeptic", "diplomat")
+    for index, persona in enumerate(personas, 1):
+        monkeypatch.delenv(f"POCKET_VOICE_{persona.upper()}", raising=False)
+        _write_wav(tmp_path / "voices" / f"{tts.VOICES[persona].voice}.wav", value=index * 4096)
+
+    async def speak():
+        for line in ("What is the evidence?", "Consider the cost as well."):
+            for persona in personas:
+                assert await engine.synthesise(line, persona) is not None
+
+    asyncio.run(speak())
+    assert fake.seen[:3] == fake.seen[3:]
+    assert all(fake.seen[i] is fake.seen[i + 3] for i in range(3))
+    assert len({cfg["reference_audio"][0] for cfg in fake.seen}) == 3
+    assert len({cfg["extra"]["seed"] for cfg in fake.seen}) == 3
 
 
 def test_persona_reference_voices_resolve_in_order(tmp_path, monkeypatch):
@@ -181,9 +205,7 @@ def test_hosted_engine_uses_the_persona_voice_and_returns_a_clip(monkeypatch):
         seen["url"] = url
         seen["headers"] = headers
         seen["payload"] = payload
-        return httpx.Response(
-            200, content=_wav(250), headers={"content-type": "audio/wav"}
-        )
+        return httpx.Response(200, content=_wav(250), headers={"content-type": "audio/wav"})
 
     monkeypatch.setattr(tts, "_post_speech", fake_post)
 
@@ -281,7 +303,64 @@ def test_explicit_pocket_mode_never_falls_back_to_hosted(monkeypatch, tmp_path):
     assert isinstance(tts.build_engine(), tts.SilentEngine)
 
 
-def test_groq_is_the_automatic_fallback_when_pocket_files_are_absent(monkeypatch, tmp_path):
+def test_kokoro_is_preferred_and_keeps_the_same_voice_across_turns(monkeypatch, tmp_path):
+    import numpy as np
+
+    monkeypatch.delenv("KOKORO_MODEL", raising=False)
+    monkeypatch.setenv("VOICE_TTS", "auto")
+    monkeypatch.setenv("KOKORO_TTS_DIR", str(tmp_path))
+    monkeypatch.setenv("KOKORO_VOICES", str(tmp_path / "voices-v1.0.bin"))
+    monkeypatch.setenv("POCKET_TTS_DIR", str(_model_dir(tmp_path)))
+    (tmp_path / "kokoro-v1.0.onnx").touch()
+    (tmp_path / "voices-v1.0.bin").touch()
+    engine = tts.build_engine()
+    assert isinstance(engine, tts.KokoroEngine)
+    calls = []
+
+    def create(text, **options):
+        calls.append((text, options))
+        return [0.1] * 2400, 24000
+
+    names = ("am_michael", "am_onyx", "af_heart", "af_nicole", "bf_emma", "bf_isabella", "am_puck")
+    loads = []
+
+    def load():
+        loads.append(True)
+        return SimpleNamespace(create=create, voices=dict(zip(names, np.eye(7), strict=True)))
+
+    monkeypatch.setattr(engine, "_load_sync", load)
+    engine.warm()
+    engine.warm()
+    assert len(loads) == 1 and not calls
+    for persona in ("strategist", "skeptic", "diplomat", "moderator", "strategist"):
+        clip = asyncio.run(engine.synthesise("**Your point?**", persona))
+        assert clip.text == "Your point?"
+        assert tts.wav_meta(clip.data) == (24000, 100)
+    assert calls[0][1]["voice"] is calls[-1][1]["voice"]
+    assert len(loads) == 1
+    np.testing.assert_allclose(
+        [options["voice"] for _, options in calls[:4]],
+        [
+            [0.7, 0.3, 0, 0, 0, 0, 0],
+            [0, 0, 0.65, 0.35, 0, 0, 0],
+            [0, 0, 0, 0, 0.7, 0.3, 0],
+            [0, 0, 0, 0, 0, 0, 1],
+        ],
+    )
+    assert [(o["lang"], o["speed"]) for _, o in calls[:4]] == [
+        ("en-us", 0.94), ("en-us", 1.08), ("en-gb", 0.90), ("en-us", 1.0)
+    ]
+
+
+def test_kokoro_only_never_falls_back_to_hosted(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOICE_TTS", "kokoro")
+    monkeypatch.setenv("TTS_API_KEY", "test-key")
+    monkeypatch.setenv("KOKORO_TTS_DIR", str(tmp_path))
+    assert isinstance(tts.build_engine(), tts.SilentEngine)
+
+
+def test_groq_is_the_automatic_fallback_when_local_files_are_absent(monkeypatch, tmp_path):
+    monkeypatch.setenv("KOKORO_TTS_DIR", str(tmp_path / "missing"))
     monkeypatch.setenv("VOICE_TTS", "auto")
     monkeypatch.setenv("TTS_API_KEY", "test-key")
     monkeypatch.setenv("POCKET_TTS_DIR", str(tmp_path / "missing"))

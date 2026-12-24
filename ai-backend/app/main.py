@@ -68,6 +68,7 @@ from .speech import (
 )
 from .usage_limits import follow_up_limiter
 from .voice.routes import router as voice_router
+from .voice.routes import warm_local_voice
 
 
 class HealthCheckTrustedHost(TrustedHostMiddleware):
@@ -172,9 +173,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             yield
         return
     warmup = asyncio.create_task(warm_until_loaded()) if WARMUP_ENABLED else None
-    yield
-    if warmup is not None:
-        warmup.cancel()
+    voice_warmup = asyncio.create_task(warm_local_voice()) if WARMUP_ENABLED else None
+    try:
+        yield
+    finally:
+        for task in (warmup, voice_warmup):
+            if task is not None:
+                task.cancel()
 
 
 app = FastAPI(title="Debate Coach AI", version="0.1.0", lifespan=lifespan)

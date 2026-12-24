@@ -6,7 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 from app.agents import analysis_graph
-from app.schemas import FallacyBranch
+from app.fallacies import grounded_flags
+from app.schemas import AnalysisRequest, FallacyBranch, FallacyFlag
 
 EVAL = Path(__file__).resolve().parents[1] / "evals" / "evaluate_fallacies.py"
 
@@ -33,6 +34,92 @@ def test_the_snippet_set_is_valid_and_balanced():
     assert all(counts[label] >= 5 for label in module.LABELS)
     assert counts[module.NONE] >= 8
     assert len({row["id"] for row in rows}) == len(rows)
+
+
+def test_pairs_cover_every_label_with_a_clean_control():
+    module = _module()
+    rows = module.load_rows(EVAL.with_name("fallacy_pairs.jsonl"))
+    assert module.validate_rows(rows) == []
+    assert Counter(row["label"] for row in rows) == {
+        **dict.fromkeys(module.LABELS, 1),
+        module.NONE: 8,
+    }
+    for row in rows:
+        assert sum(other["topic"] == row["topic"] for other in rows) == 2
+
+
+def test_unavailable_detector_does_not_get_credit_for_clean_rows(monkeypatch):
+    module = _module()
+    row = next(row for row in module.load_rows() if row["label"] == module.NONE)
+
+    async def unavailable(request):
+        assert request.turns[0].content == row["snippet"]
+        return [], "offline", 0
+
+    monkeypatch.setattr(analysis_graph, "detect_fallacies", unavailable)
+    predictions = asyncio.run(module.evaluate([row]))
+    for entries in (predictions, {}):
+        results = module.score([row], entries)
+        assert results["rows_with_model_error"] == 1
+        assert results["hits"] == 0
+
+
+def test_only_distinct_quotes_within_one_learner_source_survive(monkeypatch):
+    request = AnalysisRequest(
+        topic="Should we build a pool?",
+        learner_position="for",
+        turns=[
+            {"speaker": "learner", "content": "I support it."},
+            {"speaker": "opponent", "content": "You hate sports."},
+            {"speaker": "learner", "content": "We need it."},
+        ],
+        closing_statement="You are a fool, so ignore your case.",
+    )
+    quotes = [
+        "I support it.\nWe need it.",
+        "You hate sports.",
+        " ",
+        "You are a fool",
+        "You are a fool",
+    ]
+
+    async def fake_branch(*args, **kwargs):
+        return FallacyBranch.model_validate(
+            {
+                "assessment": "The learner attacks the opponent.",
+                "fallacies": [
+                    {
+                        "label": "Ad Hominem",
+                        "quote": quote,
+                        "explanation": "Insult.",
+                        "revision": "Address the objection.",
+                    }
+                    for quote in quotes
+                ],
+            }
+        ), ""
+
+    monkeypatch.setattr(analysis_graph, "_run_branch", fake_branch)
+    flags, problem, dropped = asyncio.run(analysis_graph.detect_fallacies(request))
+    assert not problem
+    assert dropped == 3
+    assert [flag.quote for flag in flags] == ["You are a fool"]
+
+
+def test_quote_wrappers_are_removed_only_when_the_inner_text_is_verbatim():
+    sources = ['They said "No way" to me.', "A small change."]
+    flags = [
+        FallacyFlag(
+            label="Straw Man",
+            quote=quote,
+            explanation="Misrepresentation.",
+            revision="Check the claim.",
+        )
+        for quote in ['"No way"', "“A small change.”", '"A small change."', '"A big change."', "''"]
+    ]
+    kept, dropped = grounded_flags(flags, sources)
+    assert [flag.quote for flag in kept] == ['"No way"', "A small change."]
+    assert dropped == 2
 
 
 def test_validation_rejects_an_unsupported_label_and_a_short_snippet():
@@ -102,6 +189,7 @@ def test_the_product_discloses_a_quote_removed_by_grounding(monkeypatch):
     async def fake_branch(*_args, **_kwargs):
         return FallacyBranch.model_validate(
             {
+                "assessment": "Check the learner's characterization.",
                 "fallacies": [
                     {
                         "label": "Straw Man",
@@ -115,7 +203,7 @@ def test_the_product_discloses_a_quote_removed_by_grounding(monkeypatch):
                         "explanation": "This quote was not in the learner's turn.",
                         "revision": "Leave it out.",
                     },
-                ]
+                ],
             }
         ), ""
 
@@ -126,6 +214,7 @@ def test_the_product_discloses_a_quote_removed_by_grounding(monkeypatch):
         "turns": [{"speaker": "learner", "content": grounded}],
     }
     branch = asyncio.run(analysis_graph.fallacy_node(state))["branch_reports"][0]
+    assert "assessment" not in branch["report"]
     assert branch["report"]["fallacies"][0]["quote"] == grounded
     assert "1 fallacy quote" in branch["gaps"][0]
     assert "verbatim" in branch["gaps"][0]
