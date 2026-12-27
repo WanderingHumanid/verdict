@@ -48,6 +48,22 @@ LearnHarness stores propositions and reasoning chains. Verdict needs evidence of
 
 **Exit** — Reopening a session retrieves the same evidence. Reprocessing creates no duplicates. Deleting a source recomputes the display. No user can inspect another user's record.
 
+### Implementation and limits
+
+Open Analysis → Skill evidence → Open skill map. Choose a completed debate, declare any help used and run Check reasoning. The model inspects the latest whole turns that fit within 16,000 characters. Verdict accepts one exact learner quote per skill, lets you review the batch and saves only on confirmation. The database derives the topic, date and zero-based character offsets from the source. A changed review revision requires another check. The first identical phrase in the referenced turn determines the span.
+
+For delivery, the source menu includes recent takes. Save timed events copies up to 30 measured intervals within the recording duration. Their offsets are seconds. These events never establish reasoning ability. Opening a source retrieves the original transcript. Forget observation removes that observation while retaining the original source.
+
+The skill map uses the latest 500 observations across skills. A successful independent attempt makes a skill ready for retesting. Two independent successes on distinct source records and topics separated by at least 24 hours give a provisional demonstration. A later difficulty restarts the sequence. Assistance is self-reported, with unknown as the default. Topic comparison ignores case and repeated whitespace but cannot recognize paraphrases. The estimate has not been calibrated against human judgements.
+
+The authenticated skills endpoint computes a projection of the supplied history. It grants no access to other records. Adaptive planning sends observation metadata to the API. Its two additional tool choices use short outcome histories and prerequisite states without including raw evidence quotes. They share the existing two-read budget. Database functions verify ownership and quote provenance, while the interpretation and assistance declaration remain practice data. Neither is an independent certification.
+
+### Production activation
+
+For an existing project apply only [the skill evidence migration](../supabase/migrations/20261228010000_skill_evidence.sql) once. The combined installer is for new projects. Until the migration is visible to Supabase, the reasoning check can run in preview mode. Saving and delivery import require the migration. Reload Analysis after activation.
+
+The CI database job builds the combined installer on PostgreSQL 16 with stand-ins for Supabase auth and storage. It exercises two identities, foreign source rejection, replay, stale revisions, Unicode offsets, delivery intervals and cascade deletion inside a rollback transaction. The browser fixture covers previewing a batch before saving, reopening and forgetting. On the live site, check a debate, compare quotes with its transcript, save with unknown assistance, reload and check an adaptive plan receipt. Avoid testing destructive source deletion with a learner's actual archive.
+
 ## Phase 3 · Interactive practice
 
 1. Add `practice_sessions`, `exercises` and `attempts` with owner, stable IDs, revision and timestamps. Keep rubric commitments in a server-only table. Enforce one open exercise per session with a partial unique index. Commit each transition transactionally using expected revision and an idempotency key.

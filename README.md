@@ -6,6 +6,8 @@ Verdict is a debate and presentation coach built during the **Infosys Springboar
 
 The app requires sign-in. The recording, screenshots and evaluation results are available without an account.
 
+**Skill evidence** is under Analysis. Check a completed debate against five reasoning skills, inspect the quoted passages and follow prerequisite links. The [Phase 2 guide](docs/ADAPTIVE-COACH.md#implementation-and-limits) covers assistance, delivery events, retesting and database activation.
+
 **Experimental adaptive planning** is available under Account → Practice plan. Enable Adaptive review before building or rebuilding a plan. The coach can inspect recent review notes and trends, then choose a supported focus. Expand the action history on the saved plan to see what ran. See the [implementation roadmap](docs/ADAPTIVE-COACH.md) for the design, limits and later phases.
 
 ![A debate in progress against the Skeptic](docs/screenshots/arena.png)
