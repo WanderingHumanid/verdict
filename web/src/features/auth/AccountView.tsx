@@ -38,6 +38,7 @@ import {
 } from "../../services/learner-prefs";
 import { useAuth } from "./AuthProvider";
 import { PasswordChange } from "./PasswordChange";
+import { SkillHistory, type SkillSnapshot } from "./SkillHistory";
 import "./account.css";
 
 type TabKey = "archive" | "progress" | "plan" | "settings";
@@ -238,6 +239,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [planLoaded, setPlanLoaded] = useState(false);
   const [progress, setProgress] = useState<PracticeProgress | null>(() => user ? readCachedProgress(user.id) : null);
   const [progressOwnerId, setProgressOwnerId] = useState<string | null>(user?.id ?? null);
+  const [skillSnapshot, setSkillSnapshot] = useState<SkillSnapshot | null>(null);
   const [progressLoading, setProgressLoading] = useState(() => Boolean(user && !readCachedProgress(user.id)));
   const [progressError, setProgressError] = useState("");
   const [deliveryTakes, setDeliveryTakes] = useState<PresentationFeedback[]>([]);
@@ -278,6 +280,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   useEffect(() => {
     const userId = user?.id ?? null;
     currentProgressUserRef.current = userId;
+    setSkillSnapshot(null);
     const cached = userId ? readCachedProgress(userId) : null;
     setProgressOwnerId(userId);
     setProgress(cached);
@@ -600,7 +603,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             // not part of any average.
             return { session, analysis: entry.superseded ? null : entry.report };
           } catch {
-            return { session, analysis: null };
+            return { session, analysis: null, unavailable: true };
           }
         }),
       );
@@ -708,6 +711,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
       };
       cacheProgress(userId, nextProgress);
       if (currentProgressUserRef.current === userId) {
+        setSkillSnapshot({ owner: userId, reviews: withAnalysis });
         setProgressOwnerId(userId);
         setProgress(nextProgress);
       }
@@ -767,6 +771,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     try {
       await deleteDebateRecord(sessionId);
       setRecords((current) => current.filter((record) => record.id !== sessionId));
+      setSkillSnapshot(null);
       if (user) clearCachedProgress(user.id);
       setProgress(null);
       setSelected(null);
@@ -788,6 +793,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     setDataNotice("");
     try {
       await deleteAllPracticeData(user.id);
+      setSkillSnapshot(null);
       clearCachedProgress(user.id);
       setRecords([]);
       setSelected(null);
@@ -1092,6 +1098,15 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                 </> : <p className="analysis-chart-empty">Your argument profile will appear after your first scored review.</p>}
               </section>
             </div>
+
+            {skillSnapshot && skillSnapshot.owner === user?.id && (
+              <SkillHistory reviews={skillSnapshot.reviews} busy={Boolean(loadingRecord)}
+                onOpen={(id) => {
+                  setSelected(null);
+                  selectTab("archive");
+                  void openRecord(id);
+                }} />
+            )}
 
             <div className="analysis-lower-grid">
               <section className="analysis-plan-peek" aria-labelledby="analysis-plan-title">

@@ -39,6 +39,8 @@ LearnHarness stores propositions and reasoning chains. Verdict needs evidence of
 
 ## Phase 2 · Evidence and learner state
 
+**First release — read-only skill history.** Analysis reuses the latest 12 debate records already requested for progress. It shows each available rubric score and note for completed, current reviews and links to the original transcript by session ID. The browser derives this list on refresh without saving another copy of the notes. The planner currently samples the latest 12 records across debate and delivery, so its sample may differ. These historical ratings do not establish independent mastery. The following work adds finer-grained evidence and durable observations.
+
 1. Add migrations under `supabase/migrations` and refresh the combined installer. Seed versioned `skills(id, label, rubric_version)` and `skill_edges(prerequisite, dependent)`. Start with claim scope → premise identification → rebuttal and evidence relevance → causal reasoning. Validate acyclicity in tests.
 2. Add owner-scoped `observations(id, user_id, skill_id, source_type, source_id, span, outcome, assistance, context, rubric_version, observed_at)`. Resolve source ownership server-side, enforce exact quote offsets against learner turns and use timestamps for audio. Exclude superseded reviews. Use a unique source/skill/span/version key for replay. Delete derived evidence when sources disappear.
 3. Give authenticated users read/delete access only to their own evidence. Keep writes behind validated server operations. Test two identities, forged source IDs, duplicate events, stale reports and deletion. Do not put service credentials in the browser.

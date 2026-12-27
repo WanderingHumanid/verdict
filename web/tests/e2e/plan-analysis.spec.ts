@@ -201,6 +201,12 @@ test("analysis uses saved scores and an existing plan tracks drill completion", 
   await expect(page.getByRole("heading", { name: "Your analysis" })).toBeVisible();
   // A saved verdict is shown out of 100, from the scorecard's 1–5 scale.
   await expect(page.getByText("84 / 100")).toBeVisible();
+  const history = page.getByRole("region", { name: "Skill history" });
+  await expect(history.getByText("Evidence · 3.0/5 average across 1 rated debate")).toBeVisible();
+  await expect(history.getByText("One example.")).toBeVisible();
+  await history.getByRole("combobox").selectOption("clarity");
+  await expect(history.getByText("Clear claim.")).toBeVisible();
+  await expect(history.getByText("One example.")).toHaveCount(0);
   // The analysis tab previews the saved plan.
   await expect(page.getByText(PLAN.headline)).toBeVisible();
 
