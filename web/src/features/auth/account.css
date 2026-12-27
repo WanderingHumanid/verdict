@@ -243,6 +243,12 @@
 .archive-verdict-score small { grid-column: 1 / -1; color: #6a6257; font: 9px var(--mono); letter-spacing: .03em; }
 
 .account-plan { margin-bottom: 30px; padding: 20px; border: 1px solid #c9bda9; background: var(--paper-light); }
+.plan-adaptive, .plan-actions { font-size: 13px; line-height: 1.5; color: #4b453c; }
+.plan-adaptive { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0; cursor: pointer; }
+.plan-adaptive input { flex: none; margin: 3px 0; accent-color: #8d4035; }
+.plan-adaptive small { display: block; font-size: 12px; }
+.plan-actions summary { cursor: pointer; font-weight: 600; }
+.plan-actions ol { margin: 6px 0; padding-left: 20px; }
 .plan-body { margin-top: 16px; display: grid; gap: 18px; }
 .plan-head { padding: 15px 16px; display: grid; gap: 7px; border: 1px solid #b9a583; border-top: 3px solid #8d4035; background: #f2ecdf; }
 .plan-head h3 { margin: 0; font: 500 23px/1.2 var(--serif); }

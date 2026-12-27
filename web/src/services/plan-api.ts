@@ -46,6 +46,10 @@ export type PlanMilestone = {
 };
 
 export type LearningPlan = {
+  actions?: {
+    tool: "review_notes" | "compare_records" | "select_focus";
+    skill: WeakSpotKey;
+  }[];
   headline: string;
   summary: string;
   weak_spots: PlanWeakSpot[];
@@ -58,6 +62,7 @@ export type LearningPlan = {
 
 export async function requestPlan(
   input: {
+    adaptive?: boolean;
     goals: string | null;
     experience: string | null;
     digests: SessionDigest[];
@@ -73,6 +78,7 @@ export async function requestPlan(
     headers: withByok(headers),
     credentials: "omit",
     body: JSON.stringify({
+      adaptive: input.adaptive,
       goals: input.goals,
       experience: input.experience,
       digests: input.digests.slice(-12),

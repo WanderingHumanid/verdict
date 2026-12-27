@@ -233,6 +233,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
   const [confirmContinue, setConfirmContinue] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [planLoading, setPlanLoading] = useState(false);
+  const [adaptiveReview, setAdaptiveReview] = useState(false);
   const [planError, setPlanError] = useState("");
   const [planLoaded, setPlanLoaded] = useState(false);
   const [progress, setProgress] = useState<PracticeProgress | null>(() => user ? readCachedProgress(user.id) : null);
@@ -544,6 +545,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
       const digests = await loadSessionDigests(12);
       const result = await requestPlan(
         {
+          adaptive: adaptiveReview,
           goals: profile.goals,
           experience: profile.experience,
           digests,
@@ -886,6 +888,13 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             <span>{storedPlan ? `${storedPlan.sessions_considered} SESSIONS` : "--"}</span>
           </div>
 
+          <label className="plan-adaptive">
+            <input type="checkbox" checked={adaptiveReview} disabled={planLoading}
+              onChange={(event) => setAdaptiveReview(event.target.checked)} />
+            <span><strong>Adaptive review</strong> · Experimental
+              <small>Let the coach compare results and read recent review notes before choosing a focus. Uses up to three extra model calls when you build a plan.</small>
+            </span>
+          </label>
           {planLoading && <div className="archive-loading"><LoaderCircle className="spin" size={18} /> Reading your sessions and drafting drills</div>}
 
           {!planLoading && !storedPlan && !planError && (
@@ -901,6 +910,19 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
               <div className="plan-head">
                 <h3>{storedPlan.plan.headline}</h3>
                 <p>{storedPlan.plan.summary}</p>
+                {!!storedPlan.plan.actions?.length && (
+                  <details className="plan-actions">
+                    <summary>Review actions</summary>
+                    <ol>
+                      {storedPlan.plan.actions.map(({ tool, skill }) => (
+                        <li key={tool + skill}>
+                          {{ review_notes: "Read notes on", compare_records: "Checked records for", select_focus: "Selected" }[tool]}{" "}
+                          {storedPlan.plan.weak_spots.find((spot) => spot.key === skill)?.label ?? skill}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
                 <small>{formatDate(storedPlan.created_at)} · {storedPlan.sessions_considered} session{storedPlan.sessions_considered === 1 ? "" : "s"} considered</small>
                 <div className="plan-next-rehearsal">
                   <span>NEXT REHEARSAL</span>
