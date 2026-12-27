@@ -266,6 +266,7 @@ async def coach_plan(request: PlanRequest, use_model: bool = True) -> tuple[dict
         {
             "goals": request.goals,
             "adaptive": request.adaptive,
+            "evidence": [row.model_dump() for row in request.evidence],
             "experience": request.experience,
             "preferences": request.preferences.model_dump() if request.preferences else None,
             "digests": [digest.model_dump() for digest in request.digests],

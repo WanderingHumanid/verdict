@@ -60,6 +60,7 @@ class JudgeState(TypedDict, total=False):
 
 
 class PlanState(TypedDict, total=False):
+    evidence: list[dict]
     adaptive: bool
     actions: list[dict]
     observations: list[dict]

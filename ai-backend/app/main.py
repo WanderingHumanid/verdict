@@ -20,6 +20,7 @@ from .agents.debate import check_reply, guard_diagnostics, respond_stream
 from .agents.guard import classify_turn, redirect_reply
 from .agents.laya_selector import is_available as laya_available
 from .agents.llm import chat
+from .agents.skills import Findings, SkillCheck, assess_skills, get_skill_history
 from .auth import authenticate_request
 from .auth import configured as auth_configured
 from .local_models import DEFAULT_LOCAL_MODEL, LocalModel
@@ -57,6 +58,7 @@ from .schemas import (
     PresentationReport,
     PresentationRequest,
     PresentationTranscriptResponse,
+    SkillHistory,
 )
 from .speech import (
     MAX_AUDIO_MB,
@@ -671,6 +673,27 @@ async def debate_challenge(
         ) from error
     finally:
         stream_slots.release()
+
+
+@app.post("/api/coach/skills", dependencies=[Depends(authenticate_request)])
+async def skill_history(request: SkillHistory) -> dict:
+    return get_skill_history(request.evidence)
+
+
+@app.post(
+    "/api/coach/assess",
+    dependencies=[Depends(authenticate_request), Depends(enforce_model_rate_limit)],
+)
+async def skill_check(request: SkillCheck) -> Findings:
+    if stream_slots.locked():
+        raise HTTPException(status_code=429, detail="The coach is busy. Try again shortly.")
+    async with stream_slots:
+        try:
+            with use_model(request.model):
+                async with asyncio.timeout(75):
+                    return await assess_skills(request)
+        except (HTTPError, TimeoutError, ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=503, detail="Skill check unavailable.") from error
 
 
 @app.post(

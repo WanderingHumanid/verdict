@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .local_models import LocalModel
 
@@ -361,7 +361,26 @@ class PlanMilestone(BaseModel):
     win_condition: str = Field(min_length=5, max_length=200)
 
 
-class PlanRequest(BaseModel):
+ReasoningSkill = Literal[
+    "claim_scope", "premise_identification", "rebuttal", "evidence_relevance", "causal_reasoning"
+]
+
+
+class Evidence(BaseModel):
+    skill_id: ReasoningSkill | Literal["delivery"]
+    source_id: str = Field(min_length=1, max_length=64)
+    topic: str = Field(min_length=1, max_length=240)
+    observed_at: AwareDatetime
+    assistance: Literal["unknown", "assisted", "independent"]
+    outcome: Literal["success", "difficulty", "signal"]
+    rubric_version: Literal[1] = 1
+
+
+class SkillHistory(BaseModel):
+    evidence: list[Evidence] = Field(default_factory=list, max_length=500)
+
+
+class PlanRequest(SkillHistory):
     adaptive: bool = False
     goals: str | None = Field(default=None, max_length=500)
     experience: Literal["new", "developing", "confident"] | None = None
@@ -371,7 +390,9 @@ class PlanRequest(BaseModel):
 
 
 class PlanAction(BaseModel):
-    tool: Literal["review_notes", "compare_records", "select_focus"]
+    tool: Literal[
+        "review_notes", "compare_records", "get_skill_history", "get_prerequisites", "select_focus"
+    ]
     skill: WeakSpotKey
 
 

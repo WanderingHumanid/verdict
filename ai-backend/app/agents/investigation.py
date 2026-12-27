@@ -6,9 +6,10 @@ import logging
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..schemas import PlanAction
+from ..schemas import Evidence, PlanAction
 from .llm import chat
 from .memory import CRITERIA, preferred_keys
+from .skills import PREREQUISITES, RELATED, get_prerequisites, get_skill_history
 from .state import PlanState
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,9 @@ TIME_LIMIT = 45
 POLICY = """Choose a call from the supplied menu to decide the next rehearsal focus.
 review_notes reads the latest rubric comments. compare_records returns measurements
 oldest first, or the number of available records for practice_volume.
+When available prefer get_skill_history for actual skill attempts, or get_prerequisites
+for dependencies. A retest means try independently on a new topic after a day.
+Unassessed means unknown. Never equate a delivery signal with success or difficulty.
 Inspect the most relevant skill. If uncertain, inspect another signal before deciding.
 select_focus commits a previously inspected skill. Give weight to the learner's goal,
 recent difficulties and persistent problems. Avoid diagnosing from missing data.
@@ -48,14 +52,21 @@ def compare_records(digests: list[dict], skill: str) -> dict:
 READERS = {"review_notes": review_notes, "compare_records": compare_records}
 
 
-def available_calls(keys: list[str], reads: list[PlanAction]) -> dict[str, PlanAction]:
+def available_calls(
+    keys: list[str], reads: list[PlanAction], evidence: list[Evidence]
+) -> dict[str, PlanAction]:
     menu = {}
     for skill in keys:
         if any(read.skill == skill for read in reads):
             menu[f"select_focus({skill})"] = PlanAction(tool="select_focus", skill=skill)
         if len(reads) >= MAX_READS:
             continue
-        for tool in READERS:
+        tools = list(READERS)
+        if any(row.skill_id in RELATED[skill] for row in evidence):
+            tools.append("get_skill_history")
+        if evidence and any(PREREQUISITES[s] for s in RELATED[skill]):
+            tools.append("get_prerequisites")
+        for tool in tools:
             if tool == "review_notes" and skill not in CRITERIA:
                 continue
             action = PlanAction(tool=tool, skill=skill)
@@ -77,11 +88,12 @@ async def investigate_node(state: PlanState) -> PlanState:
         "candidates": [s["key"] for s in spots if s["key"] in keys],
     }
     reads: list[PlanAction] = []
+    evidence = [Evidence.model_validate(row) for row in state.get("evidence", [])]
     observations = []
     try:
         async with asyncio.timeout(TIME_LIMIT):
             for _ in range(MAX_READS + 1):
-                menu = available_calls(keys, reads)
+                menu = available_calls(keys, reads, evidence)
                 schema = Choice.model_json_schema()
                 schema["properties"]["call"]["enum"] = list(menu)
                 payload = dict(context, observations=observations, menu=list(menu))
@@ -107,7 +119,12 @@ async def investigate_node(state: PlanState) -> PlanState:
                         "actions": [a.model_dump() for a in [*reads, action]],
                         "observations": observations,
                     }
-                result = READERS[action.tool](state["digests"], action.skill)
+                if action.tool == "get_skill_history":
+                    result = get_skill_history(evidence, action.skill)
+                elif action.tool == "get_prerequisites":
+                    result = get_prerequisites(evidence, action.skill)
+                else:
+                    result = READERS[action.tool](state["digests"], action.skill)
                 observations.append({"call": call, "result": result})
                 reads.append(action)
     except Exception as error:
