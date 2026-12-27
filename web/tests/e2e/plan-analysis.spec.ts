@@ -151,6 +151,77 @@ function watchErrors(page: Page) {
   return errors;
 }
 
+test("skill evidence requires review and supports reopening and forgetting", async ({page}) => {
+  await seedSignedIn(page);
+  await mockSupabase(page, {emptyArchive:false, planPosts: () => {}});
+  await mockAppShell(page);
+  const item = {
+    skill_id: "claim_scope", outcome: "success", turn_index: 0,
+    quote: "During lessons only", note: "A specific boundary.",
+  };
+  let saved = false;
+  await page.route("**/rest/v1/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const table = url.pathname.split("/").pop();
+    if (table === "skills") return route.fulfill({json: [
+      {id:"claim_scope",label:"Qualify a claim"}, {id:"premise_identification",label:"Identify a premise"},
+    ]});
+    if (table === "skill_edges") return route.fulfill({json: [
+      {prerequisite:"claim_scope",dependent:"premise_identification"},
+    ]});
+    if (table === "debate_analyses" && url.searchParams.get("select") === "evidence_revision")
+      return route.fulfill({json:{evidence_revision:"revision-1"}});
+    if (table === "debate_sessions" && url.searchParams.has("id"))
+      return route.fulfill({json:SESSION});
+    if (table === "debate_turns") return route.fulfill({json:[
+      {turn_index:0, speaker:"learner",content:item.quote},
+    ]});
+    if (table === "record_skill_evidence") {
+      expect(request.postDataJSON()).toEqual({
+        p_session:SESSION_ID,p_revision:"revision-1",p_assistance:"unknown",p_items:[item],
+      });
+      saved = true;
+      return route.fulfill({json:1});
+    }
+    if (table === "observations") {
+      if (request.method() === "DELETE") {
+        expect(url.searchParams.get("id")).toBe("eq.obs-1");
+        saved = false;
+        return route.fulfill({status:204});
+      }
+      return route.fulfill({json:saved ? [{
+        ...item, id:"obs-1",source_type:"debate",source_id:SESSION_ID,topic:SESSION.topic,
+        observed_at:SESSION.started_at,assistance:"unknown",rubric_version:1,
+      }] : []});
+    }
+    return route.fallback();
+  });
+  await page.route("**/api/coach/assess", route => route.fulfill({json:{items:[item]}}));
+  await page.route("**/api/coach/skills", route => {
+    expect(route.request().postData()).not.toContain(item.quote);
+    return route.fulfill({json:{claim_scope:{state:saved ? "observed" : "unassessed"}}});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:"Analysis",exact:true}).click();
+  const region = page.getByRole("region",{name:"Skill evidence"});
+  const click = (name:string) => region.getByRole("button",{name,exact:true}).click();
+  await click("Open skill map");
+  await region.getByLabel("Practice record").selectOption(SESSION_ID);
+  await click("Check reasoning");
+  await expect(region.getByText(item.quote)).toBeVisible();
+  expect(saved).toBe(false);
+  await click("Save observations");
+  await expect(region.getByText("Open source debate")).toBeVisible();
+  await page.reload();
+  await click("Open skill map");
+  await expect(region.getByText(item.quote)).toBeVisible();
+  await click("Forget observation");
+  await click("Confirm removal");
+  await expect(region.getByText(item.quote)).toHaveCount(0);
+  expect(saved).toBe(false);
+});
+
 test("analysis and plan render, build a plan, and the header switches tabs", async ({ page }) => {
   const errors = watchErrors(page);
   let planPosts = 0;
