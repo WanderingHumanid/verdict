@@ -39,6 +39,7 @@ import {
 import { useAuth } from "./AuthProvider";
 import { PasswordChange } from "./PasswordChange";
 import { SkillHistory, type SkillSnapshot } from "./SkillHistory";
+import { SkillEvidence } from "./SkillEvidence";
 import "./account.css";
 
 type TabKey = "archive" | "progress" | "plan" | "settings";
@@ -281,6 +282,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     const userId = user?.id ?? null;
     currentProgressUserRef.current = userId;
     setSkillSnapshot(null);
+    setDeliveryTakes([]);
     const cached = userId ? readCachedProgress(userId) : null;
     setProgressOwnerId(userId);
     setProgress(cached);
@@ -663,7 +665,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
       let deliveryStats: { latestWpm: number | null; deliveries: number } = { latestWpm: null, deliveries: 0 };
       try {
         const feedbacks = await listPresentationFeedbacks(20);
-        setDeliveryTakes(feedbacks.slice(0, 3));
+        if (currentProgressUserRef.current === userId) setDeliveryTakes(feedbacks);
         const wpm = feedbacks.map((f) => f.signals.wpm).filter((value) => typeof value === "number");
         deliveryStats = {
           latestWpm: wpm.length > 0 ? Math.round(wpm[0]) : null,
@@ -794,6 +796,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
     try {
       await deleteAllPracticeData(user.id);
       setSkillSnapshot(null);
+      setDeliveryTakes([]);
       clearCachedProgress(user.id);
       setRecords([]);
       setSelected(null);
@@ -922,7 +925,9 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                     <ol>
                       {storedPlan.plan.actions.map(({ tool, skill }) => (
                         <li key={tool + skill}>
-                          {{ review_notes: "Read notes on", compare_records: "Checked records for", select_focus: "Selected" }[tool]}{" "}
+                          {{ review_notes: "Read notes on", compare_records: "Checked records for",
+                            get_skill_history: "Reviewed skill attempts for", get_prerequisites: "Checked prerequisites for",
+                            select_focus: "Selected" }[tool]}{" "}
                           {storedPlan.plan.weak_spots.find((spot) => spot.key === skill)?.label ?? skill}
                         </li>
                       ))}
@@ -1100,12 +1105,20 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
             </div>
 
             {skillSnapshot && skillSnapshot.owner === user?.id && (
+              <>
               <SkillHistory reviews={skillSnapshot.reviews} busy={Boolean(loadingRecord)}
                 onOpen={(id) => {
                   setSelected(null);
                   selectTab("archive");
                   void openRecord(id);
                 }} />
+              <SkillEvidence key={skillSnapshot.owner} reviews={skillSnapshot.reviews} takes={deliveryTakes}
+                model={appSettings.model} onOpen={(id) => {
+                  setSelected(null);
+                  selectTab("archive");
+                  void openRecord(id);
+                }} />
+              </>
             )}
 
             <div className="analysis-lower-grid">
@@ -1147,7 +1160,7 @@ export function AccountView({ onStart, onDelivery, onContinue, onViewVerdict, on
                   <button type="button" className="dash-text-link" onClick={onDelivery}>Open delivery room <ArrowUpRight size={14} /></button>
                 </div>
                 <div className="delivery-take-list">
-                  {deliveryTakes.map((take) => (
+                  {deliveryTakes.slice(0, 3).map((take) => (
                     <article key={take.id} className="delivery-take">
                       <span>{take.topic ?? "Solo delivery take"}</span>
                       <b>{Math.round(take.signals.wpm)} WPM · {take.signals.pause_count} pause{take.signals.pause_count === 1 ? "" : "s"}</b>

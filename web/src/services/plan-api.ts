@@ -1,5 +1,6 @@
 import { apiUrl } from "../config";
 import { withByok } from "./byok";
+import { loadEvidence, summarizeEvidence } from "./skill-evidence";
 import type { LocalModel } from "./app-settings";
 import type { AnalysisReport, PracticePreferences } from "./debate-api";
 
@@ -47,7 +48,7 @@ export type PlanMilestone = {
 
 export type LearningPlan = {
   actions?: {
-    tool: "review_notes" | "compare_records" | "select_focus";
+    tool: "review_notes" | "compare_records" | "get_skill_history" | "get_prerequisites" | "select_focus";
     skill: WeakSpotKey;
   }[];
   headline: string;
@@ -73,12 +74,14 @@ export async function requestPlan(
 ) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  const evidence = input.adaptive ? await loadEvidence().then(summarizeEvidence).catch(() => null) : [];
   const response = await fetch(apiUrl("/api/coach/plan"), {
     method: "POST",
     headers: withByok(headers),
     credentials: "omit",
     body: JSON.stringify({
       adaptive: input.adaptive,
+      evidence: evidence ?? [],
       goals: input.goals,
       experience: input.experience,
       digests: input.digests.slice(-12),
@@ -90,5 +93,7 @@ export async function requestPlan(
     const error = await response.json().catch(() => null);
     throw new Error(error?.detail ?? "The coach could not build your plan.");
   }
-  return (await response.json()) as { plan: LearningPlan; gaps: string[] };
+  const result = (await response.json()) as { plan: LearningPlan; gaps: string[] };
+  if (evidence === null) result.plan.gaps.push("Skill history was unavailable. This plan uses session reviews alone.");
+  return result;
 }
