@@ -362,6 +362,7 @@ class PlanMilestone(BaseModel):
 
 
 class PlanRequest(BaseModel):
+    adaptive: bool = False
     goals: str | None = Field(default=None, max_length=500)
     experience: Literal["new", "developing", "confident"] | None = None
     digests: list[SessionDigest] = Field(default_factory=list, max_length=12)
@@ -369,7 +370,13 @@ class PlanRequest(BaseModel):
     model: LocalModel | None = None
 
 
+class PlanAction(BaseModel):
+    tool: Literal["review_notes", "compare_records", "select_focus"]
+    skill: WeakSpotKey
+
+
 class LearningPlan(BaseModel):
+    actions: list[PlanAction] = Field(default_factory=list, max_length=3)
     headline: str = Field(min_length=3, max_length=120)
     summary: str = Field(min_length=3, max_length=400)
     weak_spots: list[PlanWeakSpot] = Field(min_length=1, max_length=4)

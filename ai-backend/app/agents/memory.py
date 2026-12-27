@@ -49,14 +49,18 @@ FOCUS_TARGETS = {
 }
 
 
-def prioritize(weak_spots: list[dict], preferences: dict | None) -> list[dict]:
-    """Lead with the weak spots the learner asked to work on; never add one the record lacks."""
+def preferred_keys(preferences: dict | None) -> list[str]:
     if not preferences:
-        return weak_spots
+        return []
     targets: list[str] = list(GOAL_TARGETS.get(preferences.get("goal") or "", ()))
     for key in preferences.get("focus") or []:
         targets.extend(FOCUS_TARGETS.get(key, ()))
-    unique = list(dict.fromkeys(targets))
+    return list(dict.fromkeys(targets))
+
+
+def prioritize(weak_spots: list[dict], preferences: dict | None) -> list[dict]:
+    """Lead with the weak spots the learner asked to work on; never add one the record lacks."""
+    unique = preferred_keys(preferences)
     if not unique:
         return weak_spots
     rank = {key: index for index, key in enumerate(unique)}

@@ -60,6 +60,9 @@ class JudgeState(TypedDict, total=False):
 
 
 class PlanState(TypedDict, total=False):
+    adaptive: bool
+    actions: list[dict]
+    observations: list[dict]
     goals: str | None
     experience: str | None
     preferences: dict | None
