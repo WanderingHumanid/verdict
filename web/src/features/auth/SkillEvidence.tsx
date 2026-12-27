@@ -15,6 +15,14 @@ const outcomes = {success: "Worked", difficulty: "Difficulty", signal: "Measured
 const help = {unknown: "Help unknown", assisted: "With help", independent: "Independent"};
 const date = (value: string) => new Date(value).toLocaleString();
 
+// Match the database's import window and interval bounds for older recordings.
+function hasIntervals(take: PresentationFeedback) {
+  const { events, duration_sec } = take.signals;
+  return Array.isArray(events) && Number.isFinite(duration_sec) &&
+    events.slice(0, 30).some(event => Number.isFinite(event?.start) && Number.isFinite(event?.end)
+      && event.start >= 0 && event.end > event.start && event.end <= duration_sec);
+}
+
 export function SkillEvidence({reviews, takes, model, onOpen}: {
   reviews: SkillSnapshot["reviews"];
   takes: PresentationFeedback[];
@@ -63,7 +71,8 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
       const count = await saveDelivery(source.slice(5));
       choose("delivery");
       await refresh();
-      setNotice(count ? `Saved ${count} timed events.` : "No new timed events in this take.");
+      setNotice(count === 0 ? "All timed events from this take were already saved."
+        : count === 1 ? "Saved 1 timed event." : `Saved ${count} timed events.`);
     } else {
       const result = await checkDebate(source, model, profile?.preview);
       if (result.items.length) setPending(result);
@@ -77,6 +86,7 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
   const name = (id: string) => profile?.skills.find(s => s.id === id)?.label ?? id.replaceAll("_", " ");
   const state = (id: string) => statuses[profile?.states[id]?.state ?? "unassessed"];
   const isTake = source.startsWith("take:");
+  const canImport = !isTake || takes.some(t => t.id === source.slice(5) && hasIntervals(t));
 
   return <section className="skill-history evidence" aria-labelledby="evidence-title" aria-busy={busy}>
     <div className="analysis-section-head">
@@ -99,7 +109,7 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
             {debates.map(({session}) => <option key={session.id} value={session.id}>
               {date(session.started_at)} · {session.topic}</option>)}
             {!profile.preview && takes.map(t => <option key={t.id} value={"take:" + t.id}>
-              {date(t.created_at)} · Delivery · {t.topic ?? "Solo take"}</option>)}
+              {date(t.created_at)} · Delivery · {t.topic ?? "Solo take"}{hasIntervals(t) ? "" : " · No timed events"}</option>)}
           </select>
         </label>
         {!isTake && !profile.preview && <label>Did you use hints?
@@ -109,10 +119,11 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
             <option value="assisted">Yes, with help</option>
           </select>
         </label>}
-        <button className="button button-light" type="button" disabled={!source || busy || !!pending}
+        <button className="button button-light" type="button" disabled={!source || busy || !!pending || !canImport}
           onClick={() => void run(inspect)}>{isTake ? "Save timed events" : "Check reasoning"}</button>
       </div>
-      <p>{isTake ? "Saves up to 30 measured intervals. No recording is sent to the model."
+      <p>{!canImport ? "This take has no measured intervals to save. Choose a different take."
+        : isTake ? "Saves up to 30 measured intervals. No recording is sent to the model."
         : profile.preview ? "One model call reviews your recent turns."
         : "One model call reviews your recent turns. Review the passages before saving. Existing judgements for this debate stay unchanged."}</p>
       {pending && <div className="evidence-preview">
@@ -126,7 +137,8 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
           choose(pending.items[0].skill_id);
           setPending(null);
           await refresh();
-          setNotice(count ? `Saved ${count} new observations.` : "These observations were already saved.");
+          setNotice(count === 0 ? "These observations were already saved."
+            : count === 1 ? "Saved 1 new observation." : `Saved ${count} new observations.`);
         })}>Save observations</button>}
         <button type="button" className="dash-text-link" disabled={busy} onClick={() => setPending(null)}>Discard</button>
       </div>}
@@ -135,7 +147,9 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
         {profile.skills.map(s => <button key={s.id} type="button" aria-pressed={selected === s.id}
           onClick={() => choose(s.id)}>{s.label}<small>{state(s.id)}</small></button>)}
       </div>
-      <p>Demonstration requires independent successes on two different topics at least 24 hours apart since the last difficulty. Help is self-reported. This is a practice estimate.</p>
+      {selected === "delivery"
+        ? <p>Delivery events mark moments to review. They do not count toward a reasoning skill.</p>
+        : <p>Demonstration requires independent successes on two different topics at least 24 hours apart since the last difficulty. Help is self-reported. This is a practice estimate.</p>}
       <h4>{name(selected)} · {state(selected)}</h4>
       {parents.map(e => <p key={e.prerequisite}>Practise first · <button type="button" className="dash-text-link"
         onClick={() => choose(e.prerequisite)}>{name(e.prerequisite)} · {state(e.prerequisite)}</button></p>)}
@@ -146,7 +160,7 @@ export function SkillEvidence({reviews, takes, model, onOpen}: {
       <ol>{rows.slice(0,limit).map(r => <li key={r.id}>
         <div>
           <time dateTime={r.observed_at}>{date(r.observed_at)}</time>
-          <h4>{r.topic} · {outcomes[r.outcome]} · {help[r.assistance]}</h4>
+          <h4>{r.topic} · {outcomes[r.outcome]}{r.source_type === "debate" && ` · ${help[r.assistance]}`}</h4>
           {r.quote ? <blockquote>{r.quote}</blockquote> : <p>{r.span_start}–{r.span_end} seconds</p>}
           <p>{r.note}</p>
           {r.source_type === "debate" ?

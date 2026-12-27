@@ -160,13 +160,29 @@ test("skill evidence requires review and supports reopening and forgetting", asy
     quote: "During lessons only", note: "A specific boundary.",
   };
   let saved = false;
+  let imported = false;
   await page.route("**/rest/v1/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
     const table = url.pathname.split("/").pop();
     if (table === "skills") return route.fulfill({json: [
       {id:"claim_scope",label:"Qualify a claim"}, {id:"premise_identification",label:"Identify a premise"},
+      {id:"delivery",label:"Delivery"},
     ]});
+    if (table === "presentation_feedbacks") {
+      const take = {created_at: SESSION.started_at, topic: SESSION.topic};
+      const signals = {duration_sec: 10, wpm: 120, pause_count: 1};
+      return route.fulfill({json: [
+        {...take, id: "legacy", signals: {...signals, events: [{start: 9, end: 11}]}},
+        {...take, id: "measured", signals: {...signals, events: [{start: 6, end: 8}]}},
+      ]});
+    }
+    if (table === "record_delivery_evidence") {
+      expect(request.postDataJSON()).toEqual({p_feedback:"measured"});
+      const count = imported ? 0 : 1;
+      imported = true;
+      return route.fulfill({json:count});
+    }
     if (table === "skill_edges") return route.fulfill({json: [
       {prerequisite:"claim_scope",dependent:"premise_identification"},
     ]});
@@ -220,6 +236,15 @@ test("skill evidence requires review and supports reopening and forgetting", asy
   await click("Confirm removal");
   await expect(region.getByText(item.quote)).toHaveCount(0);
   expect(saved).toBe(false);
+  const source = region.getByLabel("Practice record");
+  await source.selectOption("take:legacy");
+  await expect(region.getByRole("button", {name:"Save timed events"})).toBeDisabled();
+  await expect(region.getByText(/no measured intervals/)).toBeVisible();
+  await source.selectOption("take:measured");
+  await click("Save timed events");
+  await expect(region.getByText("Saved 1 timed event.")).toBeVisible();
+  await click("Save timed events");
+  await expect(region.getByText(/already saved/)).toBeVisible();
 });
 
 test("analysis and plan render, build a plan, and the header switches tabs", async ({ page }) => {
