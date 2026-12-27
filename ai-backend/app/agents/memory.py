@@ -216,16 +216,23 @@ def _volume_spot(total: int, *, strong: bool) -> dict:
 def diagnose(digests: list) -> list[dict]:
     """Deterministic weak spots with the evidence that produced them, never empty."""
     total = session_count(digests)
+    samples = criterion_scores(digests)
     averages = criterion_averages(digests)
+
+    def evidence(key: str, average: float) -> str:
+        count = len(samples[key])
+        if count != total:
+            unit = "rated debate" if count == 1 else "rated debates"
+            return f"{average:.1f}/5 across {count} {unit}"
+        if count == 1:
+            return f"rated {average:.1f}/5 in your latest session"
+        return f"rated {average:.1f}/5 on average across your last {count} sessions"
+
     weak = [
         {
             "key": key,
             "label": CRITERION_LABELS[key],
-            "evidence": (
-                f"rated {average:.1f}/5 in your latest session"
-                if total == 1
-                else f"rated {average:.1f}/5 on average across your last {total} sessions"
-            ),
+            "evidence": evidence(key, average),
             "first_step": FIRST_STEPS[key],
         }
         for key, average in sorted(averages.items(), key=lambda item: (item[1], item[0]))
@@ -235,5 +242,9 @@ def diagnose(digests: list) -> list[dict]:
     if total < MIN_SESSIONS_FOR_TREND and len(weak) < MAX_SPOTS:
         weak.append(_volume_spot(total, strong=False))
     if not weak:
-        weak.append(_volume_spot(total, strong=True))
+        rated = sum(bool(d.get("ratings")) for d in _digest_dicts(digests))
+        volume = _volume_spot(rated, strong=rated >= MIN_SESSIONS_FOR_TREND)
+        if rated < MIN_SESSIONS_FOR_TREND:
+            volume["evidence"] = f"{rated} rated debate{'s' if rated != 1 else ''} on record"
+        weak.append(volume)
     return weak[:MAX_SPOTS]

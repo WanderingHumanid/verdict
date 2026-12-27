@@ -215,6 +215,13 @@ def test_a_grounded_plan_passes():
     assert problems == []
 
 
+def test_duplicate_drill_targets_require_repair():
+    plan = _plan()
+    plan["drills"] *= 2
+    problems = inspect_plan(plan, _weak_spots("evidence_strength"), session_total=2, averages={})
+    assert any("one drill per weak spot" in problem for problem in problems)
+
+
 def test_undiagnosed_weak_spots_are_rejected():
     problems = inspect_plan(
         _plan(),

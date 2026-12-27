@@ -105,11 +105,13 @@ async def coach_node(state: PlanState) -> PlanState:
             }
         )
     try:
+        schema = PlanBranches.model_json_schema()
+        schema["properties"]["drills"]["maxItems"] = len(state["weak_spots"])
         content = await chat(
             messages,
             temperature=0.4,
             num_predict=1400,
-            json_schema=PlanBranches.model_json_schema(),
+            json_schema=schema,
         )
         draft = PlanBranches.model_validate_json(content)
     except Exception as error:

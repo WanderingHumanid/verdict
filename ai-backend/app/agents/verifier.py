@@ -336,6 +336,8 @@ def inspect_plan(
     milestones = plan.get("milestones") or []
     if not drills:
         problems.append("the plan arrived with no drills")
+    if len({drill.get("weak_spot") for drill in drills}) != len(drills):
+        problems.append("combine repeated drills into one drill per weak spot")
     if not milestones:
         problems.append("the plan arrived with no milestones")
     invented = sorted(

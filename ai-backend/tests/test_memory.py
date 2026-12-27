@@ -128,6 +128,13 @@ def test_diagnose_copy_uses_plain_counts_and_names_the_recent_sample():
     assert all("session(s)" not in spot["evidence"] for spot in [*one, *twelve])
 
 
+def test_delivery_only_records_do_not_count_toward_debate_ratings():
+    take = {"ratings": None, "filler_rate_per_100w": 0}
+    assert diagnose([digest(), take])[0]["evidence"] == "2.0/5 across 1 rated debate"
+    assert diagnose([digest(), take, digest()])[0]["evidence"] == "2.0/5 across 2 rated debates"
+    assert "no criterion below" not in diagnose([take] * 4)[0]["evidence"]
+
+
 def test_a_strong_archive_still_gets_a_harder_next_step():
     digests = [
         digest(
