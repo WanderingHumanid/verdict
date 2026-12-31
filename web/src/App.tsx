@@ -57,6 +57,7 @@ import { usePrintableDetails } from "./utils/print";
 import { useCalmMessageMotion, useCalmMotion } from "./utils/motion";
 import { formatOrdinal } from "./utils/practice";
 import { PracticeHeader, PracticeHome, PublicWelcome } from "./features/home/PracticeHome";
+import { VerdictReview } from "./features/verdict/VerdictReview";
 import "./features/voice/voice.css";
 
 const AccountView = lazy(() => import("./features/auth/AccountView").then((m) => ({ default: m.AccountView })));
@@ -439,20 +440,26 @@ function VerdictScoreUnavailable() {
 function VerdictLoadingPreview() {
   return (
     <div className="verdict-loading-preview" aria-hidden="true">
-      <div className="verdict-review-columns">
-        <VerdictScoreSkeleton />
-        <div className="analysis-coaching-grid">
-          {["WHAT WORKED WELL", "TOP AREAS TO IMPROVE"].map((label) => (
-            <section className="analysis-coaching-card verdict-skeleton-card" key={label}>
-              <span>{label}</span><i /><i /><i />
-            </section>
+      <div className="vr-loading-deep">
+        <div className="vr-loading-delivery">
+          <span>01 / Delivery review</span>
+          <i className="vr-loading-headline" />
+          <i className="vr-loading-copy" />
+          <div className="vr-loading-metrics">
+            <i /><i /><i /><i />
+          </div>
+        </div>
+        <div className="vr-loading-rubric">
+          {["Clarity", "Relevance", "Evidence", "Logic", "Persuasion"].map((label) => (
+            <div key={label}>
+              <span>{label}</span>
+              <i className="vr-loading-score" />
+              <i className="vr-loading-meter" />
+              <i className="vr-loading-note" />
+              <i className="vr-loading-note is-short" />
+            </div>
           ))}
         </div>
-      </div>
-      <div className="verdict-skeleton-disclosures">
-        {["Argument scores", "Logic watch", "Counterpoints", "Score weights", "Transcript", "Delivery review"].map((label) => (
-          <div className="verdict-skeleton-disclosure" key={label}><span>{label}</span><i /></div>
-        ))}
       </div>
     </div>
   );
@@ -3182,6 +3189,8 @@ export default function App() {
               )}
             </header>
             <section className="verdict-content verdict-content-review">
+              <div className="verdict-desk">
+                <aside className="verdict-desk-rail">
               <div className="verdict-heading-row">
                 <h1>YOUR REHEARSAL<br /><span>IS IN THE BOOK</span><i className="verdict-heading-period">.</i></h1>
                 <span className="verdict-heading-note">{verdictComputing ? <>REVIEW<br />IN PROGRESS</> : <>COMPLETED DEBATE<br />REVIEW</>}</span>
@@ -3223,7 +3232,82 @@ export default function App() {
                   )}
                 </div>
               )}
-              <section className="review-block verdict-review-block" aria-label="Argument review">
+                  <div className="verdict-rail-score">
+                  {!judge && (verdictComputing ? <VerdictScoreSkeleton /> : scoringStopped ? <VerdictScorePaused /> : <VerdictScoreUnavailable />)}
+                  {judge && (
+                    <div className="score-summary">
+                      <div className="score-figure">
+                        <span>WEIGHTED SCORE</span>
+                        <b>{Math.round(judge.overall * 20)}<small> / 100</small></b>
+                        <p>{unavailableJudgeDimensions.length > 0
+                          ? `Argument quality blends clarity, relevance, and persuasion. ${unavailableJudgeDimensions.join(" and ")} ${unavailableJudgeDimensions.length === 1 ? "is" : "are"} not scored yet; weights are rescaled to 100%.`
+                          : "Argument quality blends clarity, relevance, and persuasion. Includes your closing take."}</p>
+                        <p className="score-coverage">
+                          Scored on {judge.dimensions.length} of {SCORE_DIMENSION_ORDER.length} dimensions{unavailableJudgeDimensions.length > 0 ? ` (${unavailableJudgeDimensions.join(" and ")} not scored)` : ""}.{" "}
+                          {unavailableJudgeDimensions.length > 0
+                            ? `This number is only comparable with rounds that scored the same ${judge.dimensions.length} dimensions, so it is ranked inside that group.`
+                            : "This number is comparable with every full round in your archive."}
+                        </p>
+                      </div>
+                      <div className="score-bars">
+                        {SCORE_DIMENSION_ORDER.map((key) => {
+                          const dim = judge.dimensions.find((dimension) => dimension.key === key);
+                          return <div className={`score-bar${dim ? "" : " is-unrated"}`} key={key}>
+                            <span>
+                              {SCORE_DIMENSION_LABELS[key]}
+                              {dim && <small className="score-bar-weight">{dim.weight_pct}%</small>}
+                            </span>
+                            {dim
+                              ? <div className="score-track" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} scores ${Math.round(dim.score * 20)} of 100`}><i style={{ width: `${Math.min(100, dim.score / 5 * 100)}%`, animationDelay: `${SCORE_DIMENSION_ORDER.indexOf(key) * 70}ms` }} /></div>
+                              : <div className="score-track is-unrated" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} not scored yet`} />}
+                            <b>{dim ? Math.round(dim.score * 20) : "—"}</b>
+                          </div>
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {analysis && (analysis.strengths.length > 0 || analysis.next_steps.length > 0) && (
+                    <div className="analysis-coaching-grid">
+                      {analysis.strengths.length > 0 && (
+                        <section className="analysis-coaching-card"><span>WHAT WORKED WELL</span>{analysis.strengths.map((item, index) => <p key={`${index}-${item}`}>{item}</p>)}</section>
+                      )}
+                      {analysis.next_steps.length > 0 && (
+                        <section className="analysis-coaching-card is-next"><span>TOP AREAS TO IMPROVE</span>{analysis.next_steps.map((item, index) => <p key={`${index}-${item}`}>{item}</p>)}</section>
+                      )}
+                    </div>
+                  )}
+                  </div>
+                  {analysis && (
+                <section className="verdict-finale" aria-labelledby="verdict-finale-title">
+                  <div className="verdict-finale-body">
+                    <div className="verdict-finale-copy">
+                      <div className="verdict-finale-title-row">
+                        <h2 id="verdict-finale-title">{nextPracticeFocus ? `Work on ${nextPracticeFocus.label}.` : "Run the round again with one change."}</h2>
+                        <span className="verdict-finale-tag">Recommended next</span>
+                      </div>
+                      <p>{nextPracticeFocus?.reason ?? "This review did not have enough scored turns to name a focus. A rematch keeps the same room so you can test a different case."}</p>
+                    </div>
+                    <aside className="verdict-finale-note">
+                      <span>What happens next</span>
+                      <p>Your lowest score shapes the recommended round. Rematch keeps every term; a focused round keeps the motion and side and changes the pressure.</p>
+                    </aside>
+                  </div>
+                  <div className="verdict-actions">
+                    {nextPracticeFocus ? (
+                      <button className="button button-primary" onClick={openFocusedRound}>Practice {nextPracticeFocus.label} <ArrowRight size={16} /></button>
+                    ) : (
+                      <button className="button button-primary" onClick={() => setView("setup")}>Run another rehearsal <ArrowRight size={16} /></button>
+                    )}
+                    <button className="button button-outline" onClick={openRematch}>Rematch this round</button>
+                    <button className="text-link verdict-finale-link" type="button" onClick={openPlan}>Revise my plan <ArrowRight size={15} /></button>
+                    {!deliveryResult && <button className="text-link verdict-finale-link" type="button" onClick={openDeliveryPractice}>Practice delivery instead <ArrowUpRight size={15} /></button>}
+                  </div>
+                </section>
+                  )}
+                </aside>
+                <div className="verdict-desk-main">
+              <section className="review-block verdict-desk-review" aria-label="Argument review">
                 {!analysis && !analysisLoading && <div className="review-head">
                   <h2>Review your argument</h2>
                   {!analysis && (
@@ -3289,163 +3373,31 @@ export default function App() {
                       <button className="button button-light" type="button" onClick={() => void runJudge(analysis, deliveryResult)}>Score it again</button>
                     </div>
                   )}
-                  <div className="verdict-review-columns">
-                  {!judge && (verdictComputing ? <VerdictScoreSkeleton /> : scoringStopped ? <VerdictScorePaused /> : <VerdictScoreUnavailable />)}
-                  {judge && (
-                    <div className="score-summary">
-                      <div className="score-figure">
-                        <span>WEIGHTED SCORE</span>
-                        <b>{Math.round(judge.overall * 20)}<small> / 100</small></b>
-                        <p>{unavailableJudgeDimensions.length > 0
-                          ? `Argument quality blends clarity, relevance, and persuasion. ${unavailableJudgeDimensions.join(" and ")} ${unavailableJudgeDimensions.length === 1 ? "is" : "are"} not scored yet; weights are rescaled to 100%.`
-                          : "Argument quality blends clarity, relevance, and persuasion. Includes your closing take."}</p>
-                        <p className="score-coverage">
-                          Scored on {judge.dimensions.length} of {SCORE_DIMENSION_ORDER.length} dimensions{unavailableJudgeDimensions.length > 0 ? ` (${unavailableJudgeDimensions.join(" and ")} not scored)` : ""}.{" "}
-                          {unavailableJudgeDimensions.length > 0
-                            ? `This number is only comparable with rounds that scored the same ${judge.dimensions.length} dimensions, so it is ranked inside that group.`
-                            : "This number is comparable with every full round in your archive."}
-                        </p>
-                      </div>
-                      <div className="score-bars">
-                        {SCORE_DIMENSION_ORDER.map((key) => {
-                          const dim = judge.dimensions.find((dimension) => dimension.key === key);
-                          return <div className={`score-bar${dim ? "" : " is-unrated"}`} key={key}>
-                            <span>{SCORE_DIMENSION_LABELS[key]}</span>
-                            {dim
-                              ? <div className="score-track" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} scores ${Math.round(dim.score * 20)} of 100`}><i style={{ width: `${Math.min(100, dim.score / 5 * 100)}%` }} /></div>
-                              : <div className="score-track is-unrated" role="img" aria-label={`${SCORE_DIMENSION_LABELS[key]} not scored yet`} />}
-                            <b>{dim ? Math.round(dim.score * 20) : "—"}</b>
-                          </div>
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {(analysis.strengths.length > 0 || analysis.next_steps.length > 0) && (
-                    <div className="analysis-coaching-grid">
-                      {analysis.strengths.length > 0 && (
-                        <section className="analysis-coaching-card"><span>WHAT WORKED WELL</span>{analysis.strengths.map((item, index) => <p key={`${index}-${item}`}>{item}</p>)}</section>
-                      )}
-                      {analysis.next_steps.length > 0 && (
-                        <section className="analysis-coaching-card is-next"><span>TOP AREAS TO IMPROVE</span>{analysis.next_steps.map((item, index) => <p key={`${index}-${item}`}>{item}</p>)}</section>
-                      )}
-                    </div>
-                  )}
-                  </div>
-
-                  <details className="disclosure verdict-delivery-step" open={deliveryResult !== null}>
-                    <summary className="verdict-delivery-summary">
-                      <span className="verdict-delivery-copy">
-                        <strong>Delivery review</strong>
-                        <small>{deliveryLoading
-                          ? "Reviewing your closing take before the final weighted score."
-                          : deliveryResult
-                            ? judgeLoading ? "Closing take reviewed. Updating your final weighted score…" : judgeError ? "Closing take reviewed. Retry scoring to refresh your final weighted score." : "Closing take reviewed. Your weighted score now includes delivery."
-                            : "Record a closing take to score delivery and complete your final weighted score."}</small>
-                      </span>
-                      <span className="verdict-delivery-action">{deliveryLoading ? "REVIEWING" : deliveryResult ? judgeLoading ? "UPDATING" : judgeError ? "RETRY SCORE" : judge ? "FINAL SCORE READY" : "REVIEW TAKE" : "COMPLETE FINAL SCORE"}</span>
-                    </summary>
-                    <div className="delivery-body">
-                      <p className="analysis-intro">Record or upload a closing take. Pace, fillers, and pauses are observable patterns with timestamps, not diagnoses. Your audio is discarded after the review unless you keep it.</p>
-                      <Suspense fallback={<div className="inline-notice" role="status">Loading delivery review…</div>}>
-                        <PresentationRoom key={`${recordId ?? "new"}-${deliveryResult ? "saved" : "empty"}`} topic={activeTopic} sessionId={recordId} compact model={appSettings.model} initialResult={deliveryResult} onResult={(next) => { setDeliveryError(""); setDeliveryResult(next); void runJudge(analysis, next); }} />
-                      </Suspense>
-                      <button className="text-link step-aside" type="button" onClick={openDeliveryPractice}>Or practice a take on its own <ArrowUpRight size={15} /></button>
-                    </div>
-                  </details>
-
-                  {analysis.ratings && (
-                    <details className="disclosure">
-                      <summary>Argument scores</summary>
-                      <div className="analysis-rubric">
-                        {([
-                          ["clarity", "Clarity"],
-                          ["relevance", "Relevance"],
-                          ["evidence_strength", "Evidence"],
-                          ["logical_consistency", "Logic"],
-                          ["persuasiveness", "Persuasion"],
-                        ] as const).map(([key, label]) => (
-                          <article className="analysis-rating" key={key}>
-                            <span>{label}</span><b>{analysis.ratings?.[key]?.score ?? "–"}<small> / 5</small></b><p>{analysis.ratings?.[key]?.note}</p>
-                          </article>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-
-                  {analysisComplete && (
-                    <details className="disclosure">
-                      <summary>Logic watch</summary>
-                      <section className="analysis-fallacies">
-                        {analysis.fallacies.length === 0
-                          ? <p>No clear examples of the listed fallacies appeared. Keep checking claims against their evidence.</p>
-                          : analysis.fallacies.map((item, index) => <article key={`${item.label}-${index}`}><b>{item.label}</b><blockquote>“{item.quote}”</blockquote><p>{item.explanation}</p><small>TRY THIS: {item.revision}</small></article>)}
-                      </section>
-                    </details>
-                  )}
-
-                  {analysisComplete && analysis.counterarguments.length > 0 && (
-                    <details className="disclosure">
-                      <summary>Counterpoints</summary>
-                      <section className="analysis-counterpoints"><div className="counterpoint-grid">
-                        {analysis.counterarguments.map((item) => <article key={item.kind}><span>{item.kind.toUpperCase()}</span><p>{item.response}</p><small>ASK: {item.question}</small></article>)}
-                      </div></section>
-                    </details>
-                  )}
-
-                  {judge && (
-                    <details className="disclosure">
-                      <summary>Score weights</summary>
-                      <div className="judge-grid">
-                        {judge.dimensions.map((dim) => (
-                          <article key={dim.key} className="judge-card">
-                            <span>{SCORE_DIMENSION_LABELS[dim.key]} · {dim.weight_pct}%</span>
-                            <b>{dim.score.toFixed(1)}<small> / 5</small></b>
-                            <p>{dim.note}</p>
-                            {dim.citations.length > 0 && <small className="judge-cites">{dim.citations.map((cite) => `“${cite}”`).join(" · ")}</small>}
-                          </article>
-                        ))}
-                      </div>
-                      {judge.gaps.length > 0 && (
-                        <div className="judge-gaps">
-                          <div className="analysis-section-label">DISCLOSED GAPS / {judge.gaps.length.toString().padStart(2, "0")}</div>
-                          {judge.gaps.map((gap) => <p key={gap}>{gap}</p>)}
-                        </div>
-                      )}
-                    </details>
-                  )}
-
-                  <details className="disclosure">
-                    <summary>Transcript</summary>
-                    <div className="transcript-recap">
-                      {messages.map((message) => (
-                        <article key={message.id} className={`recap-turn ${message.speaker}`}>
-                          <span>{message.speaker === "learner" ? "YOU" : activePersona.name.toUpperCase()}</span>
-                          <div><MarkdownText text={message.content} compact /></div>
-                        </article>
-                      ))}
-                    </div>
-                  </details>
-
-                  <p className="analysis-limit">Coaching estimate from an AI model, based only on this transcript. Scores are not objective measures — check each observation against what you meant to say.</p>
+                  <VerdictReview
+                    analysis={analysis}
+                    analysisComplete={analysisComplete}
+                    judge={judge}
+                    judgeLoading={judgeLoading}
+                    judgeError={judgeError}
+                    messages={messages}
+                    opponentName={activePersona.name}
+                    persona={persona}
+                    deliveryResult={deliveryResult}
+                    deliveryLoading={deliveryLoading}
+                    deliveryConsole={
+                      <>
+                        <Suspense fallback={<div className="inline-notice" role="status">Loading delivery review…</div>}>
+                          <PresentationRoom key={`${recordId ?? "new"}-${deliveryResult ? "saved" : "empty"}`} topic={activeTopic} sessionId={recordId} compact model={appSettings.model} initialResult={deliveryResult} onResult={(next) => { setDeliveryError(""); setDeliveryResult(next); void runJudge(analysis, next); }} />
+                        </Suspense>
+                        <button className="text-link step-aside" type="button" onClick={openDeliveryPractice}>Or practice a take on its own <ArrowUpRight size={15} /></button>
+                      </>
+                    }
+                  />
                 </>}
               </section>
-              <div className="verdict-note"><span>WHAT HAPPENS NEXT</span><p>Your lowest score shapes the recommended round below. Rematch keeps every term; a focused round keeps the motion and side and changes the pressure.</p></div>
-              <div className="verdict-next">
-                <span>RECOMMENDED NEXT</span>
-                <h2>{nextPracticeFocus ? `Work on ${nextPracticeFocus.label}.` : "Run the round again with one change."}</h2>
-                <p>{nextPracticeFocus?.reason ?? "This review did not have enough scored turns to name a focus. A rematch keeps the same room so you can test a different case."}</p>
-                <div className="verdict-actions">
-                  {nextPracticeFocus ? (
-                    <button className="button button-dark" onClick={openFocusedRound}>Practice {nextPracticeFocus.label} <ArrowRight size={16} /></button>
-                  ) : (
-                    <button className="button button-dark" onClick={() => setView("setup")}>Run another rehearsal <ArrowRight size={16} /></button>
-                  )}
-                  <button className="button button-light" onClick={openRematch}>Rematch this round</button>
-                  <button className="text-link" type="button" onClick={openPlan}>Revise my plan <ArrowRight size={15} /></button>
-                  {!deliveryResult && <button className="text-link" type="button" onClick={openDeliveryPractice}>Practice delivery instead <ArrowUpRight size={15} /></button>}
                 </div>
               </div>
+
             </section>
           </motion.main>
         )}

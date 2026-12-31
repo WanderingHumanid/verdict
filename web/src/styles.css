@@ -75,6 +75,9 @@ button { color: inherit; }
 a { color: inherit; text-decoration: none; text-underline-offset: 4px; }
 /* Cue red clears 3:1 on stage black, on paper, and on the near-white cards; brass only clears it on the dark shell. */
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--cue); outline-offset: 3px; }
+/* Headings receive focus so a screen reader announces the new screen. That
+   programmatic focus should not paint a keyboard ring across the display type. */
+h1[tabindex="-1"]:focus { outline: none; }
 ::selection { color: var(--stage); background: var(--brass); }
 .app-shell { min-height: 100vh; overflow-x: clip; background: var(--stage); }
 .app-shell-setup { color: var(--ink); background: var(--paper); }
